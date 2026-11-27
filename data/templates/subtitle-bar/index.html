@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<!-- Livestage 内置模板：底部字幕条（解密式乱码转文字动画）
+     caption 事件: {phase:"partial"|"final", text, seq} -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  #wrap {
+    position: absolute; left: 50%; bottom: 6%;
+    transform: translateX(-50%);
+    max-width: 86%;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    opacity: 0; transition: opacity .35s;
+  }
+  #bar {
+    display: inline-block;
+    border-radius: 10px;
+    padding: 10px 22px;
+    font-size: 26px; line-height: 1.45;
+    font-weight: 700;
+    color: #fff;
+    /* 三层渲染：模糊阴影层 + 8 向描边层 + 主体 */
+    text-shadow:
+      0 0 10px rgba(0,0,0,.65),
+      0 0  4px rgba(0,0,0,.55),
+      -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000,
+      -2px 0 0 #000, 2px 0 0 #000, 0 -2px 0 #000, 0 2px 0 #000;
+    transition: opacity .2s;
+    white-space: pre-wrap;
+  }
+  /* 乱码字符用低透明度 + 轻微错位，保留"正在解密"的痕迹 */
+  #bar .scrambling { opacity: .45; }
+  #bar.partial { color: #d9d9d9; }
+  #bar.final { color: #ffffff; }
+</style>
+</head>
+<body>
+<div id="wrap"><span id="bar"></span></div>
+<script src="/sdk.js"></script>
+<script>
+  var wrap = document.getElementById('wrap');
+  var bar = document.getElementById('bar');
+  var fadeTimer = null;
+  var lastSeq = -1;
+
+  /* ---------------- 解密式文字动画 ---------------- */
+
+  var GLYPHS = "永乱码解密中文字幕直播弹幕幻星キタワセホニヘト■□▲△●○◆◇※＊＃％＠０１２３４５６７８９ＡＢＣＤＥＦＧＸＹＺ";
+  var settled = "";   /* 已定格的最终字符（与当前显示一致） */
+  var pending = [];   /* [{i, revealAt}] 未定格字符的解密计划 */
+  var shuffleTimer = null;
+  var STAGGER = 45;   /* 每个新字符的定格间隔 ms */
+  var WARMUP = 80;    /* 第一个字符开始定格前的乱码时间 */
+
+  function randGlyph() {
+    return GLYPHS[(Math.random() * GLYPHS.length) | 0];
+  }
+
+  /* 计算与已定格文本的最长公共前缀，只对新增/变化部分启动解密 */
+  function setTextDecoding(newText) {
+    var same = 0;
+    var min = Math.min(settled.length, newText.length);
+    while (same < min && settled.charAt(same) === newText.charAt(same)) same++;
+
+    /* 丢弃"变化位置之后"的旧解密计划，之前的保持定格 */
+    pending = pending.filter(function (p) { return p.i < same; });
+    for (var i = same; i < newText.length; i++) {
+      pending.push({ i: i, revealAt: performance.now() + WARMUP + (i - same) * STAGGER });
+    }
+    settled = newText;
+
+    if (!shuffleTimer) shuffleTimer = setInterval(tick, 40);
+    tick(); /* 立即出乱码 */
+  }
+
+  function tick() {
+    if (!pending.length) {
+      if (shuffleTimer) { clearInterval(shuffleTimer); shuffleTimer = null; }
+      bar.textContent = settled;
+      return;
+    }
+    var now = performance.now();
+    /* 未定格的字符集合 */
+    var locked = new Set(pending.map(function (p) { return p.i; }));
+    var html = "";
+    var stillPending = [];
+    for (var j = 0; j < settled.length; j++) {
+      if (!locked.has(j)) { html += esc(settled.charAt(j)); continue; }
+      var plan = null;
+      for (var k = 0; k < pending.length; k++) if (pending[k].i === j) plan = pending[k];
+      if (now >= plan.revealAt) {
+        html += esc(settled.charAt(j));       /* 定格 */
+      } else {
+        html += '<span class="scrambling">' + esc(randGlyph()) + '</span>';
+        stillPending.push(plan);
+      }
+    }
+    pending = stillPending;
+    bar.innerHTML = html;
+    if (!pending.length && shuffleTimer) { clearInterval(shuffleTimer); shuffleTimer = null; }
+  }
+
+  function esc(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  /* ---------------- 字幕逻辑 ---------------- */
+
+  function show(text, phase) {
+    if (fadeTimer) { clearTimeout(fadeTimer); fadeTimer = null; }
+    bar.className = phase;
+    setTextDecoding(text);
+    wrap.style.opacity = 1;
+    if (phase === 'final') {
+      fadeTimer = setTimeout(function () { wrap.style.opacity = 0; }, 4000);
+    }
+  }
+
+  Livestage.on('caption', function (e) {
+    var d = e.data;
+    if (d.phase === 'partial' && d.seq < lastSeq) return; /* 过期 partial */
+    if (d.phase === 'final') lastSeq = d.seq;
+    if (!d.text) { wrap.style.opacity = 0; settled = ""; pending = []; return; }
+    show(d.text, d.phase);
+  });
+</script>
+</body>
+</html>

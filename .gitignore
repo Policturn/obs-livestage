@@ -1,0 +1,38 @@
+# Exclude everything
+/*
+
+# Except for project files
+!/cmake
+!/data
+!/src
+!/scripts
+!.clang-format
+!.gersemirc
+!.gitattributes
+!.gitignore
+!buildspec.json
+!CMakeLists.txt
+!CMakePresets.json
+!LICENSE
+!README.md
+
+# The plugin template's CI stays out of the repository: its workflows build
+# macOS and Linux as well, which this plugin does not compile on, and would
+# fail on every push. Add them back after trimming them down to Windows.
+/.github
+/build-aux
+
+# Snapshots of the danmaku page's own front-end (blc.huixinghao.cn): its
+# stylesheet and its text-emoticon table. scripts/build-compat-assets.js
+# extracts them from that site's build; they are not this project's to publish.
+/data/templates/blc-compat/blc-base.css
+/data/templates/blc-compat/blc-emoticons.js
+
+# Exclude lock files
+*.lock.json
+
+# Exclude macOS legacy resource forks
+.DS_Store
+
+# Exclude CMake build number cache
+/cmake/.CMakeBuildNumber

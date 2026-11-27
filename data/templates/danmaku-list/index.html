@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<!-- Livestage 内置模板：弹幕滚动列表（示例与开发参考） -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  #list {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    display: flex; flex-direction: column; justify-content: flex-end;
+    gap: 6px; padding: 12px;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 22px; color: #fff;
+    text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 2px rgba(0,0,0,.8);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 18%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18%);
+  }
+  .row { display: flex; align-items: center; gap: 8px; animation: pop .18s ease-out; }
+  @keyframes pop { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+  .medal {
+    background: #fb7299; color: #fff; font-size: 15px; line-height: 1;
+    padding: 3px 7px; border-radius: 4px; flex: none;
+  }
+  .medal b { font-weight: 600; }
+  .guard { font-size: 15px; padding: 3px 7px; border-radius: 4px; flex: none; }
+  .guard-3 { background: #d4b106; }
+  .guard-2 { background: #722ed1; }
+  .guard-1 { background: #e64545; }
+  .name { color: #ffd75e; flex: none; }
+  .msg { word-break: break-all; }
+  .gift .msg, .sc .msg { color: #7ee787; }
+  .sc .msg { color: #ffd75e; font-weight: 700; }
+  .fade { transition: opacity .6s; opacity: 0 !important; }
+</style>
+</head>
+<body>
+<div id="list"></div>
+<script src="/sdk.js"></script>
+<script>
+  var list = document.getElementById('list');
+  var MAX = 14;
+
+  function makeRow(d) {
+    var row = document.createElement('div');
+    var cls = 'row';
+    if (d.cmd === 'GIFT' || d.cmd === 'GUARD') cls += ' gift';
+    if (d.cmd === 'SUPER_CHAT') cls += ' sc';
+    row.className = cls;
+
+    var fm = d.fans_medal;
+    if (fm && fm.wearing && fm.name) {
+      var m = document.createElement('span');
+      m.className = 'medal';
+      m.innerHTML = fm.name + '<b>' + (fm.level || '') + '</b>';
+      row.appendChild(m);
+    }
+    if (d.guard_level) {
+      var g = document.createElement('span');
+      g.className = 'guard guard-' + d.guard_level;
+      g.textContent = d.guard_level === 3 ? '舰长' : d.guard_level === 2 ? '提督' : '总督';
+      row.appendChild(g);
+    }
+    var name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = d.uname || '';
+    row.appendChild(name);
+
+    var msg = document.createElement('span');
+    msg.className = 'msg';
+    var text = d.msg || '';
+    if (d.cmd === 'GIFT') text = '送出 ' + (d.gift ? d.gift.num : 1) + ' 个' + (d.gift ? d.gift.name : '礼物');
+    if (d.cmd === 'SUPER_CHAT' && d.sc) text = '¥' + d.sc.rmb + ' ' + d.sc.message;
+    if (d.cmd === 'GUARD') text = '开通了大航海';
+    if (d.cmd === 'LIKE') text = '点赞了 x' + (d.like_count || 1);
+    if (d.cmd === 'ENTER') text = '进入直播间';
+    msg.textContent = text;
+    row.appendChild(msg);
+    return row;
+  }
+
+  Livestage.on('danmaku', function (e) {
+    if (e.data.cmd === 'SUPER_CHAT_DEL' || e.data.cmd === 'LIVE_START' || e.data.cmd === 'LIVE_END')
+      return;
+    list.appendChild(makeRow(e.data));
+    while (list.children.length > MAX) list.removeChild(list.firstChild);
+  });
+</script>
+</body>
+</html>

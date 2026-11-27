@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<!-- Livestage 内置模板：CSS 兼容模式
+
+     复刻 blc.huixinghao.cn（星幻弹幕姬，blivechat 开放平台定制版）房间页的 DOM 与行为，
+     让为它写的皮肤 CSS 能直接在插件里运行。页面逻辑在 blc-compat.js，基础样式是弹幕姬
+     自己的样式表快照 blc-base.css，皮肤叠在它上面。
+
+     URL 参数：
+       skin=<css 地址>   皮肤 CSS，可写多个，按顺序 @import（紧随基础样式，位置与弹幕姬一致）
+       blc=<弹幕姬链接>   从链接的 query 读取房间配置，键名与弹幕姬一致
+                         （showDanmaku / maxNumber / minGiftPrice / mergeGift …）
+       demo=1            演示模式：没有真实弹幕时刷假弹幕预览皮肤，真实弹幕一到自动停止
+       css=<自定义 CSS>   追加在皮肤之后的 CSS（OBS 里走浏览器源的自定义 CSS，这里供浏览器预览）
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>Livestage · CSS 兼容</title>
+<link rel="stylesheet" href="blc-base.css">
+<script>
+/* 皮肤尽早插入：位置和弹幕姬一样，在基础样式之后的 head 末尾 */
+(function () {
+	var skins = new URLSearchParams(location.search).getAll('skin').map(function (s) { return s.trim(); }).filter(Boolean);
+	if (!skins.length) return;
+	var style = document.createElement('style');
+	style.id = 'livestage-skin';
+	style.textContent = skins.map(function (u) { return "@import url('" + u.replace(/'/g, '%27') + "');"; }).join('\n');
+	document.head.appendChild(style);
+})();
+</script>
+</head>
+<body>
+<!-- 以下结构与弹幕姬房间页逐节点对应，皮肤 CSS 依赖标签名 / id / class / 属性，勿随意调整 -->
+<div id="app">
+<yt-live-chat-renderer hide-timestamps="" danmaku-at-bottom="true" class="style-scope yt-live-chat-app" targetlanguage="" style="--scrollbar-width: 11px;">
+<yt-live-chat-ticker-renderer showgiftinfo="true" class="style-scope yt-live-chat-renderer" hidden="true">
+<div id="container" dir="ltr" class="style-scope yt-live-chat-ticker-renderer">
+<div id="items" class="style-scope yt-live-chat-ticker-renderer"></div>
+</div>
+</yt-live-chat-ticker-renderer>
+<yt-live-chat-item-list-renderer allow-scroll="" class="style-scope yt-live-chat-renderer">
+<div id="item-scroller" class="style-scope yt-live-chat-item-list-renderer animated">
+<div id="item-offset" class="style-scope yt-live-chat-item-list-renderer" style="height: 0px;">
+<div id="items" class="style-scope yt-live-chat-item-list-renderer" style="overflow: hidden; transform: translateY(0px);">
+<div id="chat-items" class="style-scope yt-live-chat-item-list-renderer"></div>
+</div>
+</div>
+</div>
+</yt-live-chat-item-list-renderer>
+<div class="el-carousel el-carousel--horizontal" style="position: absolute; left: 0px; top: 0px; width: 100%; z-index: 10; pointer-events: none;">
+<div class="el-carousel__container" style="height: 160px;"></div>
+</div>
+</yt-live-chat-renderer>
+</div>
+<script src="blc-emoticons.js"></script>
+<script src="/sdk.js"></script>
+<script src="blc-compat.js"></script>
+</body>
+</html>

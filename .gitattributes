@@ -1,0 +1,14 @@
+# Text files are stored with LF line endings, in the repository and in every
+# working copy, whatever platform checks them out (several template files have
+# CRLF on Windows right now).
+* text=auto eol=lf
+
+# Scripts that run on other systems too: LF everywhere, also when checked out on Windows
+*.sh  text eol=lf
+*.mjs text eol=lf
+*.js  text eol=lf
+*.cjs text eol=lf
+
+# Windows-only helper scripts
+*.ps1 text eol=crlf
+*.bat text eol=crlf
