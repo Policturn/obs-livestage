@@ -1,8 +1,19 @@
-// usage: node scripts/tests/test-channels.js   (plugin must be running in OBS)
+// usage: LIVESTAGE_PORT=<port> node scripts/tests/test-channels.js   (plugin must be running in OBS)
 // Every Livestage source has its own channel and its own danmaku link. A page
 // opened with /events?ch=<channel> must get that channel's danmaku plus the
 // global events; a page without a channel gets everything.
-const BASE = "http://127.0.0.1:17321";
+//
+// This script INJECTS test danmaku and captions into the instance it talks to,
+// so it refuses to guess which one: give it the port explicitly. Two OBS
+// instances on one machine means two plugin servers, and one of them may be
+// live on air (the portable dev instance is set to its own port for that reason).
+const PORT = process.env.LIVESTAGE_PORT;
+if (!/^\d+$/.test(PORT || "")) {
+  console.error("set LIVESTAGE_PORT to the port of the plugin instance to test, e.g. LIVESTAGE_PORT=17331 (this script sends test events to it)");
+  process.exit(2);
+}
+const BASE = `http://127.0.0.1:${PORT}`;
+const EVENTS = `ws://127.0.0.1:${PORT}/events`;
 const A = "aaaa1111aaaa1111", B = "bbbb2222bbbb2222";
 const results = [];
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? "PASS" : "FAIL"}  ${name}  ${detail ?? ""}`); };
@@ -10,7 +21,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function page(query) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket("ws://127.0.0.1:17321/events" + query);
+    const ws = new WebSocket(EVENTS + query);
     const events = [];
     ws.onmessage = (ev) => { try { events.push(JSON.parse(ev.data)); } catch (_) { events.push({ broken: true }); } };
     ws.onerror = () => {};
@@ -23,7 +34,11 @@ async function post(path) {
   return { status: res.status, body: await res.text() };
 }
 const shot = (channel) => post("/api/test?kind=danmaku" + (channel ? "&ch=" + encodeURIComponent(channel) : ""));
-const newDanmaku = (p, from) => p.events.slice(from).filter((e) => e.type === "danmaku");
+// A room that is on air right now sends real danmaku on its own channel, and the
+// unscoped page receives those too. Only the test's own events count: its two
+// channels, and the global ones (real danmaku always carry their channel).
+const isTestDanmaku = (e) => e.type === "danmaku" && (e.ch === undefined || e.ch === A || e.ch === B);
+const newDanmaku = (p, from) => p.events.slice(from).filter(isTestDanmaku);
 const mark = (pages) => pages.map((p) => p.events.length);
 const counts = (pages, marks) => pages.map((p, i) => newDanmaku(p, marks[i]).length);
 
@@ -63,7 +78,7 @@ await sleep(300);
 const om = odd.events.length;
 await shot(A); await sleep(400);
 check("a malformed channel makes the page unscoped rather than breaking the envelope",
-  odd.events.slice(om).some((e) => e.type === "danmaku") && !odd.events.some((e) => e.broken), "");
+  odd.events.slice(om).some(isTestDanmaku) && !odd.events.some((e) => e.broken), "");
 
 check("every event every page received parsed as JSON", pages.concat([odd]).every((p) => !p.events.some((e) => e.broken)), "");
 

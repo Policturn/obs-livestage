@@ -7,6 +7,7 @@
 #include "danmaku-manager.hpp"
 
 #include "../core/bus.hpp"
+#include "../core/livestage-core.hpp"
 #include "../core/status.hpp"
 
 #include <obs.h>
@@ -63,6 +64,12 @@ void DanmakuFeed::set_link(std::string link)
 	livestage_set_feed_state(channel_, stopped ? "disconnected" : "connecting");
 }
 
+bool DanmakuFeed::bridge_running()
+{
+	std::lock_guard<std::mutex> lock(mtx_);
+	return bridge_alive(process_);
+}
+
 void DanmakuFeed::worker()
 {
 	uint64_t last_spawn_ms = 0;
@@ -89,7 +96,8 @@ void DanmakuFeed::worker()
 					if (now - last_spawn_ms >= backoff) {
 						json cfg = {{"role", ROLE_PREFIX + channel_},
 							    {"link", link_},
-							    {"token", bridge_token()}};
+							    {"token", bridge_token()},
+							    {"ws", bridge_ws_url()}};
 						process_ = spawn_bridge("danmaku-bridge.mjs",
 									cfg.dump());
 						last_spawn_ms = now;
@@ -97,10 +105,16 @@ void DanmakuFeed::worker()
 						 * death too, otherwise this retries every second */
 						if (!process_ && rapid_deaths < 3)
 							rapid_deaths++;
-						if (!process_)
-							livestage_set_feed_state(
-								channel_, "disconnected",
-								"弹幕桥起不来：需要安装 Node.js，且 node 在 PATH 里");
+						if (!process_) {
+							/* 起不来多半是 Node.js 的事：原因和办法都写到状态上，
+							 * 面板里直接能看到。装好之后这里每 30 秒会再试 */
+							NodeInfo node = node_info(false);
+							std::string why = node.usable()
+									  ? std::string("弹幕脚本起不来")
+									  : node.problem + "。" + node.hint;
+							livestage_set_feed_state(channel_, "disconnected",
+										  why.c_str());
+						}
 					}
 				} else if (rapid_deaths && last_spawn_ms &&
 					   now - last_spawn_ms > 60000) {

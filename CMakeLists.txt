@@ -4,6 +4,9 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCO
 
 project(${_name} VERSION ${_version})
 
+# buildspec.json holds name and version: configure again whenever it changes
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/buildspec.json")
+
 option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 option(ENABLE_QT "Use Qt functionality" ON)
 
@@ -56,6 +59,8 @@ target_sources(
           src/core/ws-util.cpp
           src/core/config.hpp
           src/core/config.cpp
+          src/core/diagnostics.hpp
+          src/core/diagnostics.cpp
           src/dock/livestage-dock.hpp
           src/dock/livestage-dock.cpp
           src/source/livestage-source.hpp

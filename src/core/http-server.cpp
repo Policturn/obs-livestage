@@ -6,6 +6,7 @@
 #include "http-server.hpp"
 
 #include "bus.hpp"
+#include "diagnostics.hpp"
 #include "livestage-core.hpp"
 #include "test-feed.hpp"
 #include "ws-util.hpp"
@@ -220,19 +221,34 @@ bool HttpServer::start(uint16_t port)
 {
 	stop();
 
+	auto fail = [&](const std::string &why) {
+		blog(LOG_WARNING, "[livestage] server: %s", why.c_str());
+		std::lock_guard<std::mutex> lock(state_mtx);
+		listen_error = why;
+		return false;
+	};
+
 	{
 		std::lock_guard<std::mutex> lock(wsa_mtx);
 		if (wsa_refs++ == 0) {
 			if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
 				--wsa_refs;
-				return false;
+				return fail("无法启动网络组件（错误码 " +
+					    std::to_string(WSAGetLastError()) + "）");
 			}
 		}
 	}
 
 	SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-	if (s == INVALID_SOCKET)
-		return false;
+	if (s == INVALID_SOCKET) {
+		int err = WSAGetLastError();
+		{
+			std::lock_guard<std::mutex> lock(wsa_mtx);
+			if (--wsa_refs == 0)
+				WSACleanup();
+		}
+		return fail("无法创建监听套接字（错误码 " + std::to_string(err) + "）");
+	}
 
 	sockaddr_in addr{};
 	addr.sin_family = AF_INET;
@@ -244,14 +260,28 @@ bool HttpServer::start(uint16_t port)
 		   sizeof(exclusive));
 
 	if (bind(s, (sockaddr *)&addr, sizeof(addr)) != 0 || listen(s, 8) != 0) {
-		blog(LOG_WARNING, "[livestage] server: bind/listen 127.0.0.1:%u failed err=%d",
-		     port, WSAGetLastError());
+		int err = WSAGetLastError();
 		closesocket(s);
-		return false;
+		{
+			std::lock_guard<std::mutex> lock(wsa_mtx);
+			if (--wsa_refs == 0)
+				WSACleanup();
+		}
+		/* WSAEADDRINUSE: something else on this machine has the port. It may
+		 * well be another copy of OBS running this very plugin. */
+		if (err == WSAEADDRINUSE)
+			return fail("端口 " + std::to_string(port) +
+				    " 已被别的程序占用（如果同时开着另一个 OBS，它们用的端口要不一样）");
+		return fail("无法监听 127.0.0.1:" + std::to_string(port) + "（错误码 " +
+			    std::to_string(err) + "）");
 	}
 
 	listen_sock = (uintptr_t)s;
 	listen_port = port;
+	{
+		std::lock_guard<std::mutex> lock(state_mtx);
+		listen_error.clear();
+	}
 	run = true;
 	accept_thread = std::thread([this] { accept_loop(); });
 	return true;
@@ -260,6 +290,30 @@ bool HttpServer::start(uint16_t port)
 bool HttpServer::running() const
 {
 	return run;
+}
+
+bool HttpServer::is_listening() const
+{
+	return run && listen_sock != 0;
+}
+
+std::string HttpServer::last_error() const
+{
+	std::lock_guard<std::mutex> lock(state_mtx);
+	return listen_error;
+}
+
+int HttpServer::pages_connected(const std::string &channel) const
+{
+	std::lock_guard<std::mutex> lock(state_mtx);
+	auto it = page_counts.find(channel);
+	return it == page_counts.end() ? 0 : it->second;
+}
+
+int HttpServer::pages_connected_total() const
+{
+	std::lock_guard<std::mutex> lock(state_mtx);
+	return (int)page_total;
 }
 
 void HttpServer::stop()
@@ -505,6 +559,12 @@ void HttpServer::serve_http(uintptr_t sock, const std::string &method, const std
 		return;
 	}
 
+	if (path == "/api/diag") {
+		/* the chain self-check as text, same as the dock's "复制结果" */
+		respond("200 OK", "text/plain; charset=utf-8", diag_text(diag_collect()));
+		return;
+	}
+
 	if (path == "/api/templates") {
 		json arr = json::array();
 		for (auto &[id, dir] : get_templates())
@@ -662,7 +722,14 @@ void HttpServer::serve_ws(uintptr_t sock, const std::map<std::string, std::strin
 
 	std::string bridge_role;
 	std::unique_ptr<BusSubscription> sub;
+	bool counted = false; /* this page is in the "pages connected" count */
 	if (!is_bridge) {
+		{
+			std::lock_guard<std::mutex> lock(state_mtx);
+			page_counts[channel]++;
+			page_total++;
+			counted = true;
+		}
 		/* hello + current status so a fresh page renders state right away */
 		send_frame(ws_text_frame("{\"v\":1,\"type\":\"hello\",\"ts\":0,\"data\":{}}"));
 		std::string snap = bus().status_snapshot();
@@ -735,6 +802,15 @@ void HttpServer::serve_ws(uintptr_t sock, const std::map<std::string, std::strin
 	}
 	dead = true;
 	sub.reset(); /* unsubscribed: no callback can enqueue after this */
+	if (counted) {
+		std::lock_guard<std::mutex> lock(state_mtx);
+		auto it = page_counts.find(channel);
+		if (it != page_counts.end() && --(it->second) <= 0)
+			page_counts.erase(it);
+		if (page_total)
+			page_total--;
+		counted = false;
+	}
 
 	/* Stop the sender and wait for it. shutdown() aborts a send that is
 	 * blocked on a stalled peer, so this join is always short. */

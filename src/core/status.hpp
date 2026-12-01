@@ -10,7 +10,7 @@
 
 namespace livestage {
 
-/* Caption side: idle | listening | error | disconnected. */
+/* Caption side: idle | listening | transcribing | error. */
 void livestage_publish_status(const char *caption_state, const char *caption_error = nullptr);
 
 /* Danmaku side, per link. channel is the source's page channel; name is
@@ -20,5 +20,19 @@ void livestage_set_feed_state(const std::string &channel, const char *state,
 void livestage_name_channel(const std::string &channel, const std::string &name);
 /* The source is gone: drop its line. */
 void livestage_forget_channel(const std::string &channel);
+
+/* What the status holds for one danmaku feed. For the chain self-check. */
+struct FeedStatusView {
+	std::string state;
+	std::string error;
+	std::string anchor;
+};
+/* False when nothing was ever reported for this channel. */
+bool livestage_feed_status(const std::string &channel, FeedStatusView &out);
+
+/* The OBS source name registered for a channel; empty when there is none. */
+std::string livestage_channel_name(const std::string &channel);
+/* How many Livestage sources exist right now. */
+size_t livestage_channel_count();
 
 } // namespace livestage

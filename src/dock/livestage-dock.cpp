@@ -4,16 +4,23 @@
 #include "livestage-dock.hpp"
 
 #include "core/config.hpp"
+#include "core/diagnostics.hpp"
+#include "core/http-server.hpp"
 #include "core/livestage-core.hpp"
+#include "core/process.hpp"
 #include "core/test-feed.hpp"
 
 #include <obs-frontend-api.h>
 
 #include <nlohmann/json.hpp>
 
+#include <QClipboard>
 #include <QFileDialog>
+#include <QFrame>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QScrollArea>
 #include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -56,6 +63,31 @@ LivestageDock::LivestageDock(QWidget *parent) : QWidget(parent)
 	});
 	show_status(QString::fromStdString(livestage::bus().status_snapshot()));
 
+	/* --- 链路自检：每一步通没通、没通该怎么办 --- */
+	auto *diag_group = new QGroupBox(QStringLiteral("链路自检"), root);
+	auto *diag_layout = new QVBoxLayout(diag_group);
+	diag_view = new QTextBrowser(diag_group);
+	diag_view->setReadOnly(true);
+	diag_view->setOpenLinks(false);
+	diag_view->setMinimumHeight(190);
+	diag_layout->addWidget(diag_view);
+	auto *diag_btns = new QHBoxLayout();
+	auto *recheck_btn = new QPushButton(QStringLiteral("重新检查"), diag_group);
+	auto *copy_btn = new QPushButton(QStringLiteral("复制结果"), diag_group);
+	recheck_btn->setToolTip(QStringLiteral("重新问一遍 Node.js 的版本，再把每一步刷新一次"));
+	copy_btn->setToolTip(QStringLiteral(
+		"把自检结果复制到剪贴板（不含密钥和链接），可以直接发给别人帮忙看"));
+	diag_btns->addWidget(recheck_btn);
+	diag_btns->addWidget(copy_btn);
+	diag_btns->addStretch();
+	diag_layout->addLayout(diag_btns);
+	connect(recheck_btn, &QPushButton::clicked, this, &LivestageDock::recheck_diag);
+	connect(copy_btn, &QPushButton::clicked, this, &LivestageDock::copy_diag);
+	/* 源是场景加载之后才来的，所以不是只画一次：定时刷新 */
+	diag_timer = new QTimer(this);
+	connect(diag_timer, &QTimer::timeout, this, &LivestageDock::render_diag);
+	diag_timer->start(2000);
+
 	/* --- 本地服务 --- */
 	auto *server_group = new QGroupBox(QStringLiteral("本地服务端口"), root);
 	auto *server_layout = new QVBoxLayout(server_group);
@@ -64,12 +96,14 @@ LivestageDock::LivestageDock(QWidget *parent) : QWidget(parent)
 	port_spin->setRange(1024, 65535);
 	port_spin->setValue(livestage::Config::get().settings.server_port);
 	auto *port_btn = new QPushButton(QStringLiteral("应用"), server_group);
-	status_label = new QLabel(QStringLiteral("127.0.0.1 运行中"), server_group);
+	status_label = new QLabel(server_group);
+	server_state_label = new QLabel(server_group);
 	server_row->addWidget(port_spin);
 	server_row->addWidget(port_btn);
 	server_row->addStretch();
 	/* 面板常常浮成窄条：状态文字单独一行，免得把“端口”挤掉 */
 	server_layout->addLayout(server_row);
+	server_layout->addWidget(server_state_label);
 	server_layout->addWidget(status_label);
 	connect(port_btn, &QPushButton::clicked, this, &LivestageDock::apply_port);
 
@@ -125,17 +159,111 @@ LivestageDock::LivestageDock(QWidget *parent) : QWidget(parent)
 	sync_test_feeds();
 
 	layout->addWidget(link_group);
+	layout->addWidget(diag_group);
 	layout->addWidget(server_group);
 	layout->addWidget(tpl_group);
 	layout->addWidget(test_group);
 	layout->addStretch();
+	/* 面板比窗口高的时候可以滚动，别把下面几组挡掉 */
+	auto *scroll = new QScrollArea(this);
+	scroll->setWidgetResizable(true);
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setWidget(root);
 	auto *outer = new QVBoxLayout(this);
 	outer->setContentsMargins(0, 0, 0, 0);
-	outer->addWidget(root);
+	outer->addWidget(scroll);
 
 	refresh_templates();
+	render_diag();
 }
 
+/* ------------------------------------------------------- 链路自检 */
+
+void LivestageDock::render_diag()
+{
+	std::vector<livestage::DiagLine> lines = livestage::diag_collect();
+	diag_plain = livestage::diag_text(lines);
+	show_diag(lines);
+
+	/* 端口那一行说真话：监听上了才是“运行中" */
+	livestage::HttpServer *srv = livestage::server();
+	QString state;
+	if (srv && srv->is_listening()) {
+		state = QStringLiteral("127.0.0.1:%1 运行中").arg(srv->port());
+	} else {
+		QString why = srv ? QString::fromStdString(srv->last_error())
+				  : QStringLiteral("还没启动");
+		state = QStringLiteral("本地服务没有启动") +
+			(why.isEmpty() ? QString() : QStringLiteral("：") + why) +
+			QStringLiteral("。见上面的链路自检");
+	}
+	if (server_state_label->text() != state)
+		server_state_label->setText(state);
+}
+
+void LivestageDock::recheck_diag()
+{
+	livestage::node_info(true);
+	render_diag();
+}
+
+void LivestageDock::copy_diag()
+{
+	QGuiApplication::clipboard()->setText(QString::fromStdString(diag_plain));
+	status_label->setText(QStringLiteral("自检结果已复制"));
+}
+
+/* 有颜色的显示：通的绿点，要留意的黄色，没通的红叉，后面跟一行“怎么办" */
+void LivestageDock::show_diag(const std::vector<livestage::DiagLine> &lines)
+{
+	auto esc = [](const std::string &s) { return QString::fromStdString(s).toHtmlEscaped(); };
+	/* 深色浅色主题里都看得清的几种颜色 */
+	const QString ok = QStringLiteral("#4caf50");
+	const QString warn = QStringLiteral("#e0a63a");
+	const QString fail = QStringLiteral("#e05a5a");
+	QString html = QStringLiteral("<div style='white-space:pre-wrap'>");
+	bool first = true;
+	for (const livestage::DiagLine &line : lines) {
+		QString mark, color;
+		switch (line.state) {
+		case livestage::DiagState::Ok:
+			mark = QStringLiteral("●");
+			color = ok;
+			break;
+		case livestage::DiagState::Warn:
+			mark = QStringLiteral("!");
+			color = warn;
+			break;
+		case livestage::DiagState::Fail:
+			mark = QStringLiteral("✘");
+			color = fail;
+			break;
+		case livestage::DiagState::Info:
+			mark = QStringLiteral("·");
+			break;
+		}
+		int indent = line.depth > 0 ? 16 : 0;
+		if (line.depth == 0 && !first)
+			html += QStringLiteral("<div style='height:6px'></div>");
+		first = false;
+		html += QStringLiteral("<div style='margin-left:%1px'><span style='color:%2'>%3</span> ")
+			    .arg(indent)
+			    .arg(color, mark);
+		if (line.depth == 0)
+			html += QStringLiteral("<b>") + esc(line.name) + QStringLiteral("</b>");
+		else
+			html += esc(line.name);
+		html += QStringLiteral("：") + esc(line.detail) + QStringLiteral("</div>");
+		if (!line.hint.empty())
+			html += QStringLiteral(
+					"<div style='margin-left:%1px; color:%2'>怎么办：%3</div>")
+				    .arg(indent + 14)
+				    .arg(line.state == livestage::DiagState::Fail ? fail : warn,
+					 esc(line.hint));
+	}
+	html += QStringLiteral("</div>");
+	diag_view->setHtml(html);
+}
 void LivestageDock::refresh_templates()
 {
 	template_list->clear();
@@ -237,7 +365,7 @@ void LivestageDock::show_status(const QString &event)
 	};
 	QString caption = label(CAPTION, text("caption"), QStringLiteral("待命"));
 
-	/* 弹幕按源各连各的：一个源一行。没有源填链接时只写“未连接” */
+	/* 弹幕按源各连各的：一个源一行。没有源填链接时只写“未连接" */
 	QStringList lines;
 	QStringList errors;
 	json feeds = d.value("danmaku_feeds", json::array());
@@ -285,8 +413,12 @@ void LivestageDock::apply_port()
 {
 	uint16_t port = (uint16_t)port_spin->value();
 	livestage::Config::get().update([port](livestage::Settings &s) { s.server_port = port; });
-	if (livestage::restart_server(port))
-		status_label->setText(QStringLiteral("服务已重启于端口 %1").arg(port));
-	else
-		status_label->setText(QStringLiteral("端口被占用？"));
+	if (livestage::restart_server(port)) {
+		status_label->setText(QStringLiteral("服务已重启于端口 %1。模板页面要重新打开才会用新端口").arg(port));
+		port_spin->setValue(port);
+	} else {
+		/* 原因（多半是端口被占）写在下面那行和链路自检里 */
+		status_label->setText(QStringLiteral("换端口失败"));
+	}
+	render_diag();
 }

@@ -27,6 +27,12 @@ async function readConfig() {
 }
 
 const cfg = await readConfig();
+/* The plugin checks the Node version before starting this script; this is the
+ * second line of defence (it also lands in the plugin's self-check output) */
+if (typeof WebSocket === "undefined") {
+	console.error("asr-bridge: this Node.js is too old (" + process.version + "). The bridges need Node.js 22 or newer");
+	process.exit(1);
+}
 const WS_URL = cfg.ws || "ws://127.0.0.1:17321/bridge";
 const ASR_URL = cfg.url || "https://api.deepseek.com/v1/tools/asr";
 const API_KEY = cfg.key;

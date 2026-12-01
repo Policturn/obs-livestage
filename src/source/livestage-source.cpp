@@ -4,6 +4,8 @@
 #include "livestage-source.hpp"
 
 #include "../core/config.hpp"
+#include "../core/diagnostics.hpp"
+#include "../core/http-server.hpp"
 #include "../core/livestage-core.hpp"
 #include "../core/status.hpp"
 #include "../danmaku/danmaku-manager.hpp"
@@ -22,6 +24,7 @@ namespace livestage {
 
 static const char *BROWSER_CSS = "body { background: transparent; overflow: hidden; margin: 0; }";
 static const char *COMPAT_TEMPLATE = "blc-compat";
+static const char *START_TEMPLATE = "start"; /* 还没设置页面时显示的引导页 */
 
 struct LivestageSource {
 	obs_source_t *self = nullptr;
@@ -50,6 +53,16 @@ struct LivestageSource {
 	std::string rejected_dir;  /* 已报过“被拒绝”的模板目录 */
 	uint64_t browser_retry_ms = 0; /* 浏览器子源没建起来时，下一次重试的时刻 */
 	bool active = false;
+
+	/* 链路自检要读的那几样。面板的刷新和 /api/diag 的连接线程都会来读，
+	 * 而它们在界面线程上改：所以单独放一份，加锁 */
+	std::mutex diag_mtx;
+	struct {
+		std::string mode;     /* 页面是什么：CSS 兼容模式 / HTML 模板「…」 / 空 */
+		bool browser = false; /* 浏览器子源建起来了 */
+		bool link = false;    /* 填了弹幕链接 */
+		DanmakuFeed *feed = nullptr;
+	} diag;
 };
 
 static const char *ls_get_name(void *)
@@ -95,6 +108,9 @@ static void on_source_rename(void *data, calldata_t *cd)
 		livestage_name_channel(s->channel, name);
 }
 
+/* 链路自检里属于这个源的几行，见它的定义 */
+static void source_diag(LivestageSource *s, std::vector<DiagLine> &lines);
+
 static void *ls_create(obs_data_t *settings, obs_source_t *source)
 {
 	auto *s = new LivestageSource();
@@ -105,6 +121,7 @@ static void *ls_create(obs_data_t *settings, obs_source_t *source)
 	livestage_name_channel(s->channel, name ? name : "");
 	signal_handler_connect(obs_source_get_signal_handler(source), "rename",
 			       on_source_rename, s);
+	diag_add_provider(s, [s](std::vector<DiagLine> &lines) { source_diag(s, lines); });
 
 	const char *dir = obs_data_get_string(settings, "template_dir");
 	if (dir && *dir)
@@ -120,9 +137,95 @@ static void *ls_create(obs_data_t *settings, obs_source_t *source)
 	return s;
 }
 
+/* 链路自检里属于这个源的几行：页面、弹幕。链接和密钥本身不会出现在这里。
+ * 可能在 Dock 的刷新里被调用，也可能在 /api/diag 的连接线程上。 */
+static void source_diag(LivestageSource *s, std::vector<DiagLine> &lines)
+{
+	std::string mode;
+	bool browser = false;
+	bool link = false;
+	DanmakuFeed *feed = nullptr;
+	{
+		std::lock_guard<std::mutex> lock(s->diag_mtx);
+		mode = s->diag.mode;
+		browser = s->diag.browser;
+		link = s->diag.link;
+		feed = s->diag.feed;
+	}
+	const std::string &channel = s->channel; /* fixed once the source exists */
+
+	DiagLine head;
+	head.name = "来源「" + livestage_channel_name(channel) + "」";
+	head.state = DiagState::Info;
+	head.detail = mode.empty() ? "还没设置要显示的页面" : mode;
+	lines.push_back(std::move(head));
+
+	DiagLine p;
+	p.name = "页面";
+	p.depth = 1;
+	if (mode.empty()) {
+		p.state = DiagState::Warn;
+		p.detail = "没有设置";
+		p.hint = "双击这个来源：勾“CSS 兼容模式”，或者填“HTML 模板目录”。"
+			 "只用来填字幕设置的来源可以不管这一行";
+	} else if (!browser) {
+		p.state = DiagState::Fail;
+		p.detail = "浏览器子源没建起来";
+		p.hint = "OBS 的“浏览器”源不可用（被停用了，或者 OBS 开在安全模式）。"
+			 "到 设置 → 插件 里确认“浏览器”是启用的";
+	} else if (server() && server()->pages_connected(channel) > 0) {
+		p.state = DiagState::Ok;
+		p.detail = "已连上本地服务";
+	} else {
+		p.state = DiagState::Warn;
+		p.detail = "还没连上本地服务";
+		p.hint = "来源要在场景里显示着页面才会加载：眼睛图标要点亮，OBS 窗口不能最小化，"
+			 "预览不能是关着的。这些情况下页面不连是正常的。刚打开的话等几秒再点“重新检查”";
+	}
+	lines.push_back(std::move(p));
+
+	if (!link)
+		return;
+
+	DiagLine d;
+	d.name = "弹幕";
+	d.depth = 1;
+	HttpServer *srv = server();
+	if (!feed || !feed->bridge_running()) {
+		NodeInfo node = node_info(false);
+		d.state = DiagState::Fail;
+		d.detail = node.usable() ? "脚本没有在运行" : node.problem;
+		d.hint = node.usable() ? "点“重新检查”；还不行就把这份结果发出来" : node.hint;
+	} else if (!srv || !srv->bridge_connected("danmaku:" + channel)) {
+		d.state = DiagState::Warn;
+		d.detail = "脚本已启动，还没连上插件";
+		d.hint = "正常几秒内会连上。一直是这样就把这份结果发出来（最上面有脚本自己的输出）";
+	} else {
+		FeedStatusView fs;
+		if (!livestage_feed_status(channel, fs))
+			fs.state = "connecting";
+		if (fs.state == "connected") {
+			d.state = DiagState::Ok;
+			d.detail = "已连接" + (fs.anchor.empty() ? std::string() : "（" + fs.anchor + "）");
+		} else if (fs.state == "connecting") {
+			d.state = DiagState::Warn;
+			d.detail = "连接中…";
+			d.hint = "一般几秒内连上。一直是这样：看最上面脚本自己的输出，或者把这份结果发出来";
+		} else {
+			d.state = DiagState::Fail;
+			d.detail = fs.error.empty() ? "未连接" : fs.error;
+			d.hint = diag_hint_for_error(fs.error);
+			if (d.hint.empty())
+				d.hint = "把这份结果发出来";
+		}
+	}
+	lines.push_back(std::move(d));
+}
+
 static void ls_destroy(void *data)
 {
 	auto *s = (LivestageSource *)data;
+	diag_remove_provider(s); /* 先于别的一切：自检不能再碰到这个源 */
 	if (s->self)
 		signal_handler_disconnect(obs_source_get_signal_handler(s->self),
 					  "rename", on_source_rename, s);
@@ -207,15 +310,21 @@ static void sync_browser(LivestageSource *s)
 
 	std::string css = browser_css(s);
 
-	if (url.empty()) {
-		if (s->browser) {
-			obs_source_release(s->browser);
-			s->browser = nullptr;
-		}
-		s->page_key = page_key(s);
-		s->browser_css = css;
-		return;
-	}
+	/* 给链路自检留一份：页面是什么、浏览器子源在不在 */
+	const bool no_page = url.empty();
+	auto note_diag = [&] {
+		std::lock_guard<std::mutex> lock(s->diag_mtx);
+		s->diag.mode = no_page
+				       ? std::string()
+				       : (s->css_compat ? "CSS 兼容模式"
+							: "HTML 模板「" + s->template_id + "」");
+		s->diag.browser = s->browser != nullptr;
+	};
+
+	/* 还没设置页面：不再是一片空白，显示内置的引导页。上面写着该做什么，
+	 * 并且把自检结果显示在画面里。设置好之后 page_key 变了，自然换成真正的页面 */
+	if (no_page)
+		url = template_url(START_TEMPLATE) + "?ch=" + s->channel;
 
 	if (!s->browser) {
 		obs_data_t *bs = obs_data_create();
@@ -244,6 +353,7 @@ static void sync_browser(LivestageSource *s)
 	s->browser_css = css;
 	/* 没建起来时 video_tick 会来重试：隔 5 秒，别每帧建一次刷一屏日志 */
 	s->browser_retry_ms = s->browser ? 0 : now_ms() + 5000;
+	note_diag();
 }
 
 static void ls_update(void *data, obs_data_t *settings)
@@ -286,9 +396,15 @@ static void ls_update(void *data, obs_data_t *settings)
 		s->danmaku = std::make_unique<DanmakuFeed>(s->channel);
 	if (s->danmaku)
 		s->danmaku->set_link(link);
+	{
+		std::lock_guard<std::mutex> lock(s->diag_mtx);
+		s->diag.link = !link.empty();
+		s->diag.feed = s->danmaku.get();
+	}
 
 	/* 字幕整条链路只有一条，各源在这里登记，由 core 挑一个完整的 */
-	livestage_update_source(s, key, cap_src, (int)vad);
+	const char *self_name = obs_source_get_name(s->self);
+	livestage_update_source(s, key, cap_src, (int)vad, self_name ? self_name : "");
 
 	if (pk != s->page_key || size_changed || css != s->browser_css || !s->browser)
 		sync_browser(s);

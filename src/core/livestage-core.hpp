@@ -36,12 +36,17 @@ bool add_browser_source(const std::string &id);
 /* (Re)start the local server on the given port. */
 bool restart_server(uint16_t port);
 
+/* 桥回连本地服务的地址（ws://127.0.0.1:<当前端口>/bridge）。 */
+std::string bridge_ws_url();
+
 
 /* 字幕设置登记：整条字幕链路只有一条，密钥 / 音频源 / 静音阈值作为整体取第一个
- * 填了密钥的源。vad_threshold 照原样用，0 = 全程识别。
+ * 填了密钥的源。vad_threshold 照原样用，0 = 全程识别。owner 是这个源在 OBS 里的
+ * 名字，自检时用来说“密钥填在哪个源”。
  * 弹幕不经过这里：每个源自己持有 DanmakuFeed。 */
 void livestage_update_source(void *token, const std::string &api_key,
-			     const std::string &caption_source, int vad_threshold);
+			     const std::string &caption_source, int vad_threshold,
+			     const std::string &owner = {});
 void livestage_remove_source(void *token);
 
 /* CSS 兼容模式（内置 blc-compat 房间页）的辅助 */

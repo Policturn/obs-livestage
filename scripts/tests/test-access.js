@@ -1,9 +1,12 @@
-// usage: node scripts/tests/test-access.js   (plugin must be running in OBS)
+// usage: [LIVESTAGE_PORT=<port>] node scripts/tests/test-access.js   (plugin must be running in OBS)
 // Checks who the plugin's local server lets in: HTTP by Origin, the /events
 // WebSocket by Origin, and the /bridge WebSocket without the per-run token.
+// Read-only apart from one refused /bridge hello. Two OBS instances on one
+// machine means two plugin servers: set LIVESTAGE_PORT to pick the other one.
 import net from "node:net";
 
-const BASE = "http://127.0.0.1:17321";
+const PORT = process.env.LIVESTAGE_PORT || "17321";
+const BASE = `http://127.0.0.1:${PORT}`;
 const results = [];
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? "PASS" : "FAIL"}  ${name}  ${detail ?? ""}`); };
 
@@ -19,12 +22,12 @@ async function httpGet(path, origin) {
 // raw WebSocket handshake so the Origin header can be chosen freely
 function handshake(path, origin) {
   return new Promise((resolve) => {
-    const sock = net.connect(17321, "127.0.0.1");
+    const sock = net.connect(Number(PORT), "127.0.0.1");
     let buf = "";
     sock.setTimeout(2500, () => { sock.destroy(); resolve({ status: "(timeout)", open: false }); });
     sock.on("connect", () => {
       const lines = [
-        `GET ${path} HTTP/1.1`, "Host: 127.0.0.1:17321", "Upgrade: websocket", "Connection: Upgrade",
+        `GET ${path} HTTP/1.1`, `Host: 127.0.0.1:${PORT}`, "Upgrade: websocket", "Connection: Upgrade",
         "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version: 13",
       ];
       if (origin !== undefined) lines.push(`Origin: ${origin}`);
@@ -47,7 +50,7 @@ function handshake(path, origin) {
 // a real WebSocket client: used where the server must see a proper client
 function bridgeHello(message, origin) {
   return new Promise((resolve) => {
-    const ws = new WebSocket("ws://127.0.0.1:17321/bridge", origin === undefined ? [] : { headers: { Origin: origin } });
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/bridge`, origin === undefined ? [] : { headers: { Origin: origin } });
     const out = { opened: false, closed: false };
     const timer = setTimeout(() => { try { ws.close(); } catch (_) {} resolve(out); }, 2500);
     ws.onopen = () => { out.opened = true; ws.send(JSON.stringify(message)); };
@@ -56,7 +59,7 @@ function bridgeHello(message, origin) {
   });
 }
 
-const A = "http://127.0.0.1:17321", B = "http://localhost:5500", C = "file://";
+const A = BASE, B = "http://localhost:5500", C = "file://";
 const X = "https://evil.example", N = "null";
 
 let r;

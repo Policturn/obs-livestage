@@ -27,6 +27,9 @@ public:
 	/* (Re)connect with this link. An empty link stops the feed. */
 	void set_link(std::string link);
 
+	/* True while this feed's bridge process is alive. For the chain self-check. */
+	bool bridge_running();
+
 private:
 	void worker();
 

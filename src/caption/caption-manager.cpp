@@ -7,7 +7,9 @@
 #include "caption-manager.hpp"
 
 #include "../core/bus.hpp"
+#include "../core/diagnostics.hpp"
 #include "../core/http-server.hpp"
+#include "../core/livestage-core.hpp"
 #include "../core/process.hpp"
 #include "../core/status.hpp"
 
@@ -39,6 +41,7 @@ struct CaptionState {
 
 	std::string api_key;
 	std::string source_name;
+	std::string owner; /* the OBS source the settings come from (for the self-check) */
 
 	/* 音频采集：source / resampler 两个指针归 tap_mtx 管，音频回调只拿这把锁 */
 	obs_source_t *source = nullptr;
@@ -60,7 +63,9 @@ struct CaptionState {
 	int segment_ms = 0;          /* 当前这一段已经送出去多长 */
 	std::vector<uint8_t> preroll; /* 人声起点前的预滚音频（防咬字） */
 
-	std::string reported_state; /* 上一次记进日志的状态：只记变化 */
+	std::string reported_state; /* 上一次发出去的状态：只记变化 */
+	std::string reported_error;
+	uint64_t last_caption_ms = 0; /* 最近一条字幕发出去的时刻，0 = 还没出过 */
 };
 
 static CaptionState g_caption;
@@ -208,7 +213,10 @@ static void spawn_node_locked(CaptionState *st)
 {
 	if (st->process || st->api_key.empty())
 		return;
-	json cfg = {{"role", "asr"}, {"key", st->api_key}, {"token", bridge_token()}};
+	json cfg = {{"role", "asr"},
+		    {"key", st->api_key},
+		    {"token", bridge_token()},
+		    {"ws", bridge_ws_url()}};
 	st->process = spawn_bridge("asr-bridge.mjs", cfg.dump());
 }
 
@@ -252,6 +260,26 @@ void caption_on_bridge_attached(const std::string &role)
 
 /* ------------------------------------------------------ bridge events */
 
+/* 记下字幕这一路现在的状态并发布。状态和原因都没变就不重复发。
+ * 调用方不能持有 g_caption.mtx：发布要放在锁外。 */
+static void set_caption_state(const std::string &state, const std::string &error)
+{
+	bool changed = false;
+	{
+		std::lock_guard<std::recursive_mutex> lock(g_caption.mtx);
+		changed = state != g_caption.reported_state || error != g_caption.reported_error;
+		g_caption.reported_state = state;
+		g_caption.reported_error = error;
+	}
+	if (!changed)
+		return;
+	/* 桥的每条消息是调试级日志；这里只在状态变化时记一行 */
+	blog(LOG_INFO, "[livestage] caption: %s%s%s", state.c_str(), error.empty() ? "" : " - ",
+	     error.c_str());
+	/* 状态发布放在锁外：推给卡住的页面会阻塞，不能带着状态锁等 */
+	livestage_publish_status(state.c_str(), error.empty() ? nullptr : error.c_str());
+}
+
 void caption_on_bridge_text(const std::string &role, const std::string &text)
 {
 	if (role != "asr")
@@ -262,6 +290,10 @@ void caption_on_bridge_text(const std::string &role, const std::string &text)
 
 	std::string type = m.value("type", "");
 	if (type == "caption") {
+		{
+			std::lock_guard<std::recursive_mutex> lock(g_caption.mtx);
+			g_caption.last_caption_ms = now_ms();
+		}
 		json d = {{"phase", m.value("phase", "partial")},
 			  {"text", m.value("text", "")},
 			  {"seq", caption_seq_bridge(m.value("seq", 1))}};
@@ -271,21 +303,7 @@ void caption_on_bridge_text(const std::string &role, const std::string &text)
 	if (type != "status")
 		return;
 
-	std::string state = m.value("state", "idle");
-	std::string error = m.value("error", "");
-	{
-		std::lock_guard<std::recursive_mutex> lock(g_caption.mtx);
-		/* 桥的每条消息是调试级日志；这里只在状态变化时记一行 */
-		if (state != g_caption.reported_state) {
-			g_caption.reported_state = state;
-			blog(LOG_INFO, "[livestage] caption: %s", state.c_str());
-		}
-	}
-	if (!error.empty())
-		blog(LOG_WARNING, "[livestage] caption bridge: %s", error.c_str());
-	/* 失败后的退避由桥自己管（它知道每一段的结果），这里只转发状态。
-	 * 状态发布放在锁外：推给卡住的页面会阻塞，不能带着状态锁等 */
-	livestage_publish_status(state.c_str(), error.empty() ? nullptr : error.c_str());
+	set_caption_state(m.value("state", "idle"), m.value("error", ""));
 }
 
 /* ------------------------------------------------------- worker loop */
@@ -295,6 +313,8 @@ static void caption_worker()
 	uint64_t last_spawn_ms = 0;
 	int rapid_deaths = 0;
 	while (g_running) {
+		bool stopped = false;     /* 刚停掉了脚本：状态回到待命 */
+		std::string stuck;        /* 脚本起不来的原因：状态写成出错 */
 		{
 			std::lock_guard<std::recursive_mutex> lock(g_caption.mtx);
 
@@ -424,13 +444,23 @@ static void caption_worker()
 					g_caption.pcm_buffer.clear();
 					g_caption.task_open = false;
 				}
-			} else {
-				if (g_caption.process) {
-					kill_node_locked(&g_caption);
-					livestage_publish_status("idle");
-				}
+			} else if (g_caption.process) {
+				kill_node_locked(&g_caption);
+				stopped = true;
+			}
+
+			/* 配置齐全却没有脚本：多半是 Node.js 的问题。把原因放到状态上，
+			 * 不然外面只会看到一片安静 */
+			if (want && !g_caption.process) {
+				NodeInfo node = node_info(false);
+				if (!node.usable())
+					stuck = node.problem;
 			}
 		}
+		if (stopped)
+			set_caption_state("idle", "");
+		if (!stuck.empty())
+			set_caption_state("error", stuck);
 		std::this_thread::sleep_for(std::chrono::milliseconds(50));
 	}
 
@@ -444,30 +474,158 @@ static void caption_worker()
 
 /* ------------------------------------------------------- public api */
 
-void caption_apply_settings(std::string api_key, std::string source_name, int vad_threshold)
+void caption_apply_settings(std::string api_key, std::string source_name, int vad_threshold,
+			    std::string owner)
 {
-	std::lock_guard<std::recursive_mutex> lock(g_caption.mtx);
+	bool stopped = false;
+	{
+		std::lock_guard<std::recursive_mutex> lock(g_caption.mtx);
 
-	bool changed = api_key != g_caption.api_key || source_name != g_caption.source_name;
-	g_caption.api_key = std::move(api_key);
-	g_caption.source_name = std::move(source_name);
-	g_caption.vad_threshold = vad_threshold;
+		bool changed = api_key != g_caption.api_key || source_name != g_caption.source_name;
+		g_caption.api_key = std::move(api_key);
+		g_caption.source_name = std::move(source_name);
+		g_caption.owner = std::move(owner);
+		g_caption.vad_threshold = vad_threshold;
 
-	if (g_caption.source_name.empty() || g_caption.api_key.empty()) {
-		kill_node_locked(&g_caption);
-		detach_tap(&g_caption);
-		livestage_publish_status("idle");
+		if (g_caption.source_name.empty() || g_caption.api_key.empty()) {
+			kill_node_locked(&g_caption);
+			detach_tap(&g_caption);
+			stopped = true;
+			g_caption.last_caption_ms = 0;
+		} else if (changed) {
+			rebuild_tap_locked(&g_caption);
+			kill_node_locked(&g_caption); /* respawn with the new key */
+			g_caption.last_caption_ms = 0;
+		}
+	}
+
+	if (stopped) {
+		set_caption_state("idle", "");
 		return;
 	}
 
-	if (changed) {
-		rebuild_tap_locked(&g_caption);
-		kill_node_locked(&g_caption); /* respawn with the new key */
-	}
-
+	std::lock_guard<std::recursive_mutex> lock(g_caption.mtx);
 	if (!g_running) {
 		g_running = true;
 		g_worker = std::thread(caption_worker);
+	}
+}
+
+/* ------------------------------------------------- 链路自检：字幕 */
+
+/* 这里说的都不带密钥。可能被 Dock 的刷新和 /api/diag 同时调用。 */
+void caption_diag(std::vector<DiagLine> &lines)
+{
+	std::string source, state, error;
+	int vad = 300;
+	uint64_t last_caption_ms = 0;
+	bool has_process = false;
+	{
+		std::lock_guard<std::recursive_mutex> lock(g_caption.mtx);
+		DiagLine head;
+		head.name = "字幕";
+		if (g_caption.api_key.empty()) {
+			head.state = DiagState::Info;
+			head.detail = "没有配置（没有填 API Key）";
+			head.hint = "要用字幕的话，双击一个来源，在“实时字幕”里填 DeepSeek 的 API Key、选音频源";
+			lines.push_back(std::move(head));
+			return;
+		}
+		head.state = DiagState::Info;
+		head.detail = "API Key 填在来源「" + g_caption.owner + "」";
+		lines.push_back(std::move(head));
+
+		source = g_caption.source_name;
+		vad = g_caption.vad_threshold;
+		state = g_caption.reported_state;
+		error = g_caption.reported_error;
+		last_caption_ms = g_caption.last_caption_ms;
+		has_process = bridge_alive(g_caption.process);
+	}
+
+	{
+		DiagLine a;
+		a.name = "音频源";
+		a.depth = 1;
+		if (source.empty()) {
+			a.state = DiagState::Warn;
+			a.detail = "还没选";
+			a.hint = "在来源属性的“实时字幕”里选要识别的音频（比如你的麦克风）";
+		} else if (!tap_attached(&g_caption)) {
+			a.state = DiagState::Fail;
+			a.detail = "找不到「" + source + "」";
+			a.hint = "这个名字的音频源现在不在 OBS 里（改名或删掉了）。在属性里重新选一个";
+		} else {
+			a.state = DiagState::Ok;
+			a.detail = "正在采集「" + source + "」";
+		}
+		lines.push_back(std::move(a));
+	}
+
+	{
+		DiagLine v;
+		v.name = "静音阈值";
+		v.depth = 1;
+		v.detail = std::to_string(vad) + (vad <= 0 ? "（一直识别）" : "（低于它的声音不上传）");
+		lines.push_back(std::move(v));
+	}
+
+	{
+		DiagLine b;
+		b.name = "字幕脚本";
+		b.depth = 1;
+		HttpServer *srv = server();
+		if (!has_process) {
+			NodeInfo node = node_info(false);
+			b.state = DiagState::Fail;
+			b.detail = node.usable() ? "没有在运行" : node.problem;
+			b.hint = node.usable() ? "点“重新检查”；还不行就把这份结果发出来" : node.hint;
+		} else if (!srv || !srv->bridge_connected("asr")) {
+			b.state = DiagState::Warn;
+			b.detail = "已启动，还没连上插件";
+			b.hint = "正常几秒内会连上。一直是这样就把这份结果发出来（上面有脚本自己的输出）";
+		} else {
+			b.state = DiagState::Ok;
+			b.detail = "运行中，已连上插件";
+		}
+		lines.push_back(std::move(b));
+	}
+
+	{
+		DiagLine r;
+		r.name = "识别";
+		r.depth = 1;
+		if (state == "error") {
+			r.state = DiagState::Fail;
+			r.detail = error.empty() ? "出错" : error;
+			r.hint = diag_hint_for_error(error);
+		} else if (state == "listening") {
+			r.state = DiagState::Ok;
+			r.detail = "正在收音";
+		} else if (state == "transcribing") {
+			r.state = DiagState::Ok;
+			r.detail = "正在转写";
+		} else {
+			r.state = DiagState::Ok;
+			r.detail = "待命（有声音就会开始）";
+		}
+		lines.push_back(std::move(r));
+	}
+
+	{
+		DiagLine c;
+		c.name = "最近一条字幕";
+		c.depth = 1;
+		if (last_caption_ms == 0) {
+			c.state = DiagState::Warn;
+			c.detail = "还没出过字幕";
+			c.hint = "对着麦克风说一句话，停顿一下，一两秒后应该出来。"
+				 "不出来先看“音频源”和“识别”两行";
+		} else {
+			c.state = DiagState::Info;
+			c.detail = std::to_string((now_ms() - last_caption_ms) / 1000) + " 秒前";
+		}
+		lines.push_back(std::move(c));
 	}
 }
 

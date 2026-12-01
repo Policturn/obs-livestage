@@ -32,6 +32,17 @@ public:
 
 	bool running() const;
 	uint16_t port() const { return listen_port; }
+	/* True while the port is actually held. last_error() says why the most
+	 * recent start() failed, for instance because another program has the
+	 * port; empty when listening. */
+	bool is_listening() const;
+	std::string last_error() const;
+
+	/* Pages (template windows) connected to /events right now: how many are
+	 * subscribed to `channel`, and how many in total. A source's page only
+	 * connects once that source is showing in a scene. */
+	int pages_connected(const std::string &channel) const;
+	int pages_connected_total() const;
 
 	/* Extra folders served at /files/<id>/<rel path> (user-picked files such as
 	 * a skin .css, plus the assets sitting next to it). Same per-request
@@ -79,7 +90,13 @@ private:
 	std::thread accept_thread;
 	uintptr_t listen_sock = 0;
 	uint16_t listen_port = 0;
-	bool run = false;
+	std::atomic<bool> run{false};
+
+	/* why the last start() failed, and which pages are connected */
+	mutable std::mutex state_mtx;
+	std::string listen_error;
+	std::map<std::string, int> page_counts;
+	size_t page_total = 0;
 
 	/* every live connection, so stop() can signal them and wait until no
 	 * thread is left inside this code (the DLL is unloaded right after) */

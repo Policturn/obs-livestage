@@ -1,8 +1,8 @@
-// usage: node scripts/tests/monitor-events.js <seconds> | node scripts/tests/brief.js
+// usage: [LIVESTAGE_PORT=<port>] node scripts/tests/monitor-events.js <seconds> | node scripts/tests/brief.js
 // Subscribes to the plugin's /events stream and summarizes what came through
-// (cadence, event kinds, caption partial/final sequencing).
+// (cadence, event kinds, caption partial/final sequencing). Read-only.
 const secs = +(process.argv[2] || 10);
-const ws = new WebSocket("ws://127.0.0.1:17321/events");
+const ws = new WebSocket(`ws://127.0.0.1:${process.env.LIVESTAGE_PORT || "17321"}/events`);
 const t0 = Date.now();
 const events = [];
 ws.onmessage = (ev) => { let e; try { e = JSON.parse(ev.data); } catch (_) { return; } events.push({ t: Date.now() - t0, ...e }); };

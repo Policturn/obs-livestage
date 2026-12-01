@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<!-- Livestage 内置模板：引导页。
+     来源还没设置要显示的页面时显示它：告诉用户下一步做什么，并且把链路自检的
+     结果直接显示在画面里（每 2 秒从本地服务的 /api/diag 读一次）。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  body {
+    display: flex; align-items: center; justify-content: center;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif; color: #e8e8e8;
+  }
+  #card {
+    width: 86%; max-height: 92%; overflow: hidden;
+    background: rgba(20, 20, 24, .84);
+    border: 1px solid rgba(255, 255, 255, .12); border-radius: 14px;
+    padding: 20px 26px;
+  }
+  h1 { font-size: 23px; margin-bottom: 10px; }
+  ol { margin: 0 0 12px 24px; font-size: 17px; line-height: 1.7; }
+  #diag {
+    font: 14px/1.55 Consolas, "Microsoft YaHei", monospace; white-space: pre-wrap;
+    background: rgba(0, 0, 0, .38); border-radius: 8px; padding: 10px 12px;
+    color: #b9e4b9; max-height: 44vh; overflow: hidden;
+  }
+  #diag .bad { color: #ff9c9c; }
+  #diag .warn { color: #ffd58a; }
+  #diag .hint { color: #c9c9c9; }
+</style>
+</head>
+<body>
+<div id="card">
+  <h1>Livestage 模板：还没设置要显示的内容</h1>
+  <ol>
+    <li>在「来源」里<b>双击这个来源</b>，打开属性。</li>
+    <li>在「页面」里二选一：勾选 <b>CSS 兼容模式</b>（填星幻弹幕姬的皮肤 CSS），或者填 <b>HTML 模板目录</b>。</li>
+    <li>要弹幕：在「弹幕」里粘贴星幻弹幕链接。要字幕：在「实时字幕」里填 DeepSeek 的 API Key、选音频源。</li>
+  </ol>
+  <div id="diag">正在读取自检结果…</div>
+</div>
+<script>
+(function () {
+  var box = document.getElementById('diag');
+  function esc(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function show(text) {
+    var lines = text.split('\n');
+    var html = '';
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var cls = '';
+      if (line.indexOf('怎么办：') >= 0) cls = 'hint';
+      else if (line.indexOf('\u2190 \u6ca1\u901a') >= 0) cls = 'bad';
+      else if (line.indexOf('\u2190 \u8981\u7559\u610f') >= 0) cls = 'warn';
+      html += '<div class="' + cls + '">' + esc(line) + '</div>';
+    }
+    box.innerHTML = html || '（自检结果是空的）';
+  }
+  function pull() {
+    fetch('/api/diag', { cache: 'no-store' })
+      .then(function (r) { return r.text(); })
+      .then(show, function () {
+        show('读不到自检结果：插件的本地服务没有启动。\n看左侧 Livestage 面板里“本地服务端口”那一行，多半是端口被占了。');
+      });
+  }
+  pull();
+  setInterval(pull, 2000);
+})();
+</script>
+</body>
+</html>
