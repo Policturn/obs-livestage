@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Livestage · 选择模板</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: transparent; }
+  body {
+    display: grid; place-items: center;
+    font: clamp(12px, min(3vw, 5vh), 18px)/1.6 "Microsoft YaHei", sans-serif;
+    color: #eef2fa;
+  }
+  main {
+    width: min(95%, 38em); padding: 1em 1.3em;
+    background: rgba(20, 23, 32, .9); border-radius: .7em;
+  }
+  h1 { font-size: 1.2em; font-weight: 600; }
+  p { margin-top: .4em; }
+  .note { font-size: .88em; color: #b9cfe9; }
+  @media (max-height: 140px), (max-width: 330px) {
+    main { padding: .5em .8em; }
+    .note { display: none; }
+  }
+</style>
+</head>
+<body>
+<!-- 本页可能直接出现在直播画面。诊断、路径和配置只在面板内显示。 -->
+<main>
+  <h1>Livestage · 请选择可用模板</h1>
+  <p>在 Livestage 面板导入 HTML，双击来源选择模板并勾选需要的直播间。</p>
+  <p class="note">弹幕姬链接和语音识别在面板的「高级设置」中配置。由模板决定显示哪些数据。</p>
+  <p class="note">已有弹幕姬皮肤也可在来源属性中启用「CSS 兼容模式」。</p>
+</main>
+</body>
+</html>

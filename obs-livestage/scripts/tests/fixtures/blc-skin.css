@@ -1,0 +1,40 @@
+/* Local regression skin. Keep selectors tied to the public room DOM. */
+:root {
+  --name-size: 17px;
+  --reply-color: #884417;
+}
+
+#chat-items yt-live-chat-text-message-renderer #author-name {
+  color: #193e5a;
+  font-size: var(--name-size);
+}
+
+#chat-items yt-live-chat-text-message-renderer[is-admin] #author-name {
+  color: #236a35;
+}
+
+yt-live-chat-text-message-renderer #reply-name {
+  color: var(--reply-color);
+}
+
+yt-live-chat-text-message-renderer #author-photo #img {
+  border-radius: 9px;
+  width: 24px;
+  height: 24px;
+}
+
+yt-live-chat-text-message-renderer[medal-level="25"] #medal-level {
+  color: #6831ac;
+}
+
+yt-live-chat-paid-message-renderer[giftname="花"] #message {
+  color: #812a51;
+}
+
+yt-live-chat-paid-message-renderer[giftname="superchat"] #message {
+  color: #542084;
+}
+
+yt-live-chat-membership-item-renderer[privilegetype="1"] #author-name {
+  color: #196452;
+}

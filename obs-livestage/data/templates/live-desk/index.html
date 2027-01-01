@@ -1,0 +1,216 @@
+<!doctype html>
+<!-- 直播信息栏。四块各自更新，时钟单独工作。弹幕由页面的 ch 限定，房间由事件的 provider 区分。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>直播信息栏</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  body {
+    --mint: #80f2d2;
+    --panel: linear-gradient(110deg, #121e32f5, #17253cec);
+    --gap: clamp(6px, 2.5vmin, 14px);
+    padding: var(--gap);
+    display: flex; flex-direction: column; gap: var(--gap);
+    color: #f8fbff; font: 500 clamp(15px, min(2.3vw, 5vh), 28px)/1.42 "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  [hidden] { display: none !important; }
+  header, #clock, .author, .row, #caption { display: flex; align-items: center; gap: .55em; }
+  header { justify-content: space-between; align-items: flex-start; }
+  #clock, .row, #caption {
+    background: var(--panel); border-radius: .72em;
+    box-shadow: inset 0 1px #ffffff15, 0 3px 9px #03102725;
+  }
+  #clock { padding: .5em .8em; gap: .72em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #minute { font-size: 1.7em; font-weight: 650; letter-spacing: -.025em; line-height: 1; }
+  #second { color: var(--mint); font-weight: 650; margin-left: .12em; }
+  #second::before { content: ":"; margin-right: .07em; }
+  #date { padding-left: 1em; border-left: 1px solid #ffffff38; font-size: .72em; color: #c7d5e9; }
+  #chat {
+    flex: 1; min-height: 0; overflow: hidden; display: flex;
+    flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: .33em;
+    mask-image: linear-gradient(transparent, #000 12px);
+  }
+  .row {
+    width: fit-content; max-width: min(100%, 34em); flex-shrink: 0;
+    padding: .42em .75em; align-items: baseline; flex-wrap: wrap; row-gap: .16em;
+    border-radius: .7em .7em .7em .16em; animation: arrive .18s ease-out;
+  }
+  .author { min-width: 0; max-width: 100%; font-size: .87em; font-weight: 600; color: var(--room); }
+  .author::before { content: ""; width: .44em; height: .44em; border-radius: 50%; background: currentColor; flex: none; }
+  .name, .room { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 10em; }
+  .room { font-size: .86em; max-width: 8em; padding-right: .55em; border-right: 1px solid #ffffff40; }
+  .test, .amount { font-size: .8em; color: #fff1bd; white-space: nowrap; }
+  .message, #words { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  #support { min-width: 0; max-width: 62%; }
+  #support .row {
+    align-items: center; padding: .56em .85em; border-radius: .72em;
+    background: linear-gradient(110deg, #402740f5, #271e38ef);
+    box-shadow: inset .16em 0 #ffc6ac, 0 3px 9px #03102725;
+  }
+  .amount { color: #ffd3b0; font-weight: 700; font-size: .95em; }
+  #caption {
+    align-self: center; justify-content: center; max-width: 100%;
+    font-size: 1.27em; font-weight: 650; padding: .39em .88em; text-align: center;
+    border-radius: .46em; box-shadow: inset 0 -.09em var(--mint), 0 3px 9px #03102725;
+  }
+  #caption.partial { color: #cbdeee; }
+  @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
+  @media (prefers-reduced-motion: reduce) { .row { animation: none; } }
+  @media (max-width: 560px) {
+    header { flex-direction: column; gap: var(--gap); }
+    #support { max-width: 100%; }
+    #caption { font-size: 1.1em; }
+    #words { -webkit-line-clamp: 3; }
+  }
+  @media (max-height: 260px) {
+    body { font-size: clamp(11px, 6.5vh, 16px); }
+    header { flex-direction: row; }
+    #date { display: none; }
+    #clock { gap: .35em; }
+    #support .row { padding-block: .28em; }
+    #caption { font-size: 1.05em; padding-block: .25em; }
+    #words, .message { -webkit-line-clamp: 2; }
+  }
+  @media (max-width: 240px) { #date { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div id="clock"><div><span id="minute"></span><span id="second"></span></div><div id="date"></div></div>
+  <div id="support" hidden></div>
+</header>
+<div id="chat"></div>
+<div id="caption" hidden><span class="test" hidden>测试</span><span id="words"></span></div>
+<script src="/sdk.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const showRoom = new URLSearchParams(location.search).get('showRoom') === '1';
+  const pad = n => String(n).padStart(2, '0');
+  const chat = $('chat'), support = $('support'), caption = $('caption');
+  const spotlights = [];
+  const tracks = new Map();
+  const colors = new Map();
+  const palette = ['#80f2d2', '#ffcd9f', '#d1bdff', '#91d9ff', '#ffb8ca'];
+
+  function span(cls, value) {
+    const el = document.createElement('span');
+    el.className = cls;
+    el.textContent = value;
+    return el;
+  }
+
+  // Each item belongs to one room and either the real or simulated stream.
+  function makeRow(e, message) {
+    const provider = (e.provider?.simulated ? 'sim:' : '') + String(e.provider?.roomId || e.provider?.id || '');
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.dataset.provider = provider;
+    if (e.test === true) row.dataset.test = '1';
+    if (!colors.has(provider)) colors.set(provider, palette[colors.size % palette.length]);
+    row.style.setProperty('--room', colors.get(provider));
+    const author = span('author', '');
+    if (e.test === true) author.append(span('test', '测试'));
+    if (showRoom && e.provider?.name) author.append(span('room', e.provider.name));
+    author.append(span('name', e.data.uname || '观众'));
+    row.append(author);
+    if (e.data.cmd === 'SUPER_CHAT') {
+      row.dataset.sc = String(e.data.sc.msg_id);
+      row.append(span('amount', '¥' + e.data.sc.rmb));
+    }
+    row.append(span('message', message));
+    return row;
+  }
+
+  // Keep the latest active interaction visible. Removing it can reveal a
+  // previous one, but never extend the latter's original lifetime.
+  function refreshSupport(remove) {
+    const now = Date.now();
+    for (let i = spotlights.length - 1; i >= 0; i--) {
+      const entry = spotlights[i];
+      if (entry.until <= now || remove?.(entry.row)) spotlights.splice(i, 1);
+    }
+    const current = spotlights.at(-1)?.row;
+    if (current && support.firstChild !== current) support.replaceChildren(current);
+    if (!current) support.replaceChildren();
+    support.hidden = !current;
+  }
+
+  Livestage.on('danmaku', e => {
+    const d = e.data;
+    if (!d) return;
+    if (d.cmd === 'SUPER_CHAT_DEL' && Array.isArray(d.sc?.msg_ids)) {
+      const ids = new Set(d.sc.msg_ids.map(String));
+      refreshSupport(row => row.dataset.provider === (e.provider?.simulated ? 'sim:' : '') + String(e.provider?.roomId || e.provider?.id || '') &&
+        (row.dataset.test === '1') === (e.test === true) && ids.has(row.dataset.sc));
+      return;
+    }
+    if (d.cmd === 'DM' && d.msg) {
+      chat.append(makeRow(e, d.msg));
+      // A long template test should not displace the real messages underneath.
+      const group = chat.querySelectorAll(e.test === true ? '[data-test]' : '.row:not([data-test])');
+      if (group.length > 12) group[0].remove();
+      return;
+    }
+    let text;
+    if (d.cmd === 'GIFT' && d.gift) text = '送出 ' + d.gift.name + ' × ' + d.gift.num;
+    else if (d.cmd === 'GUARD') text = '开通了' + (['大航海', '总督', '提督', '舰长'][d.guard_level] || '大航海');
+    else if (d.cmd === 'SUPER_CHAT' && d.sc) text = d.sc.message;
+    else return;
+    spotlights.push({ row: makeRow(e, text), until: Date.now() + (d.cmd === 'SUPER_CHAT' ? 30000 : 8000) });
+    const isSameStream = entry => (entry.row.dataset.test === '1') === (e.test === true);
+    if (spotlights.filter(isSameStream).length > 30) spotlights.splice(spotlights.findIndex(isSameStream), 1);
+    refreshSupport();
+  });
+
+  // A test caption may temporarily cover the real one. Clearing the test
+  // restores the live line only if it has not already expired.
+  function refreshCaption() {
+    const now = Date.now();
+    let latest;
+    for (const [test, line] of tracks) {
+      if (line.until <= now) tracks.delete(test);
+      else latest = line;
+    }
+    if ($('words').textContent !== (latest?.text || '')) $('words').textContent = latest?.text || '';
+    caption.hidden = !latest;
+    caption.querySelector('.test').hidden = !latest?.test;
+    caption.classList.toggle('partial', latest?.phase === 'partial');
+  }
+
+  Livestage.on('caption', e => {
+    const test = e.test === true;
+    const d = e.data;
+    if (!d) return;
+    const prior = tracks.get(test);
+    if (prior && (d.seq < prior.seq || (d.seq === prior.seq && prior.phase === 'final' && d.phase === 'partial'))) return;
+    tracks.delete(test);
+    if (d.text) tracks.set(test, { test, text: d.text, seq: d.seq, phase: d.phase, until: Date.now() + 4000 });
+    refreshCaption();
+  });
+
+  function clearTest(kind) {
+    if (kind === 'danmaku') {
+      chat.querySelectorAll('[data-test]').forEach(row => row.remove());
+      refreshSupport(row => row.dataset.test === '1');
+    } else if (kind === 'caption') {
+      tracks.delete(true);
+      refreshCaption();
+    }
+  }
+  Livestage.on('test_clear', e => clearTest(e.data?.kind));
+  Livestage.on('hello', () => { clearTest('danmaku'); clearTest('caption'); });
+  Livestage.on('clock', ({data: t}) => {
+    $('minute').textContent = pad(t.hour) + ':' + pad(t.minute);
+    $('second').textContent = pad(t.second);
+    $('date').textContent = pad(t.month) + '/' + pad(t.day) + '　周' + '日一二三四五六'[t.weekday];
+    if (spotlights.length) refreshSupport();
+    if (tracks.size) refreshCaption();
+  });
+})();
+</script>
+</body>
+</html>

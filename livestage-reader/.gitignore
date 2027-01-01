@@ -1,0 +1,6 @@
+bin/
+obj/
+.work/
+out/
+*.user
+*.wav

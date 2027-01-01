@@ -1,0 +1,201 @@
+<Window x:Class="LiveReader.UsageWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:local="clr-namespace:LiveReader"
+ Title="费用明细  ·  Livestage" Background="#F4F6FA" Foreground="#182238"
+ FontFamily="MiSans VF, MiSans, Microsoft YaHei UI" FontSize="14" Width="780" Height="656" MinWidth="660" MinHeight="410"
+ WindowStartupLocation="CenterOwner" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+ <WindowChrome.WindowChrome>
+  <WindowChrome CaptionHeight="37" ResizeBorderThickness="6" GlassFrameThickness="0,0,0,1" CornerRadius="0" UseAeroCaptionButtons="False"/>
+ </WindowChrome.WindowChrome>
+ <Window.Resources>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="PanelScroll.xaml"/>
+   </ResourceDictionary.MergedDictionaries>
+  <SolidColorBrush x:Key="Blue" Color="#2F7CF6"/>
+  <SolidColorBrush x:Key="Sub" Color="#617088"/>
+  <Style x:Key="Card" TargetType="Border">
+   <Setter Property="Background" Value="White"/><Setter Property="CornerRadius" Value="12"/>
+   <Setter Property="BorderBrush" Value="#DFE5EE"/><Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Padding" Value="18,15"/>
+  </Style>
+  <Style x:Key="Small" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="{StaticResource Sub}"/>
+   <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style x:Key="Error" TargetType="TextBlock" BasedOn="{StaticResource Small}">
+   <Setter Property="Foreground" Value="#B43F42"/><Setter Property="Margin" Value="0,7,0,0"/>
+   <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+  </Style>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#25334B"/>
+   <Setter Property="BorderBrush" Value="#D8DFE9"/><Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Height" Value="34"/><Setter Property="Padding" Value="13,0"/><Setter Property="FontSize" Value="13"/>
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Face" CornerRadius="7" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"
+       BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="#719AFF"/><Setter TargetName="Face" Property="Opacity" Value="0.88"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="#2F7CF6"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value="0.7"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Face" Property="Opacity" Value="0.46"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="{StaticResource Blue}"/><Setter Property="Foreground" Value="White"/>
+   <Setter Property="BorderBrush" Value="{StaticResource Blue}"/><Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+  <Style TargetType="ComboBoxItem"><Setter Property="Padding" Value="9,6"/></Style>
+  <Style TargetType="ComboBox">
+   <Setter Property="Height" Value="34"/><Setter Property="FontSize" Value="13"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ComboBox">
+      <Grid>
+       <ToggleButton x:Name="Toggle" Focusable="False" ClickMode="Press"
+        IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+        <ToggleButton.Template>
+         <ControlTemplate TargetType="ToggleButton">
+          <Border x:Name="Shell" CornerRadius="7" Background="White" BorderThickness="1" BorderBrush="#D8DFE9">
+           <Path Margin="0,0,12,0" HorizontalAlignment="Right" VerticalAlignment="Center" Data="M0,0 L4,4 8,0" Stroke="#5D6B83" StrokeThickness="1.5"/>
+          </Border>
+          <ControlTemplate.Triggers>
+           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Shell" Property="BorderBrush" Value="#759DF5"/></Trigger>
+          </ControlTemplate.Triggers>
+         </ControlTemplate>
+        </ToggleButton.Template>
+       </ToggleButton>
+       <ContentPresenter Margin="10,0,28,0" VerticalAlignment="Center" IsHitTestVisible="False"
+        Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+       <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
+        <Border MinWidth="{Binding ActualWidth, ElementName=Toggle}" Background="White" Padding="3" CornerRadius="6"
+         BorderThickness="1" BorderBrush="#D2D9E4" MaxHeight="260">
+         <ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="True"><ItemsPresenter/></ScrollViewer>
+        </Border>
+       </Popup>
+      </Grid>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <DataTemplate x:Key="UsageRow">
+   <Border x:Name="Line" BorderBrush="#EDF0F5" BorderThickness="0,0,0,1" CornerRadius="0" Padding="10,10" TextElement.FontSize="13">
+    <Grid>
+     <Grid.Resources>
+      <Style TargetType="TextBlock">
+       <Setter Property="TextAlignment" Value="Right"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+       <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+      </Style>
+     </Grid.Resources>
+     <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="1.4*" MinWidth="96"/><ColumnDefinition Width="*"/><ColumnDefinition Width="1.1*"/>
+      <ColumnDefinition Width="*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="1.65*" MinWidth="114"/>
+     </Grid.ColumnDefinitions>
+     <TextBlock Text="{Binding Kind}" TextAlignment="Left"/>
+     <TextBlock Grid.Column="1" Text="{Binding Played}"/>
+     <TextBlock Grid.Column="2" Text="{Binding Letters}"/>
+     <TextBlock Grid.Column="3" Text="{Binding Cloud}"/>
+     <TextBlock Grid.Column="4" Text="{Binding Units}"/>
+     <TextBlock Grid.Column="5" Text="{Binding Amount}"/>
+    </Grid>
+   </Border>
+   <DataTemplate.Triggers>
+    <DataTrigger Binding="{Binding Header}" Value="True">
+     <Setter TargetName="Line" Property="TextElement.Foreground" Value="{StaticResource Sub}"/>
+     <Setter TargetName="Line" Property="TextElement.FontSize" Value="12"/>
+     <Setter TargetName="Line" Property="Background" Value="#F6F8FB"/>
+     <Setter TargetName="Line" Property="CornerRadius" Value="7"/>
+     <Setter TargetName="Line" Property="BorderThickness" Value="0"/>
+    </DataTrigger>
+    <DataTrigger Binding="{Binding Total}" Value="True">
+     <Setter TargetName="Line" Property="TextElement.FontWeight" Value="SemiBold"/>
+     <Setter TargetName="Line" Property="TextElement.Foreground" Value="#234B91"/>
+     <Setter TargetName="Line" Property="Background" Value="#EFF5FF"/>
+     <Setter TargetName="Line" Property="CornerRadius" Value="7"/>
+     <Setter TargetName="Line" Property="BorderThickness" Value="0"/>
+    </DataTrigger>
+   </DataTemplate.Triggers>
+  </DataTemplate>
+  </ResourceDictionary>
+ </Window.Resources>
+
+ <DockPanel>
+ <local:WindowFrame x:Name="TitleBar" DockPanel.Dock="Top"/>
+ <ScrollViewer Style="{DynamicResource PanelScroll}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly" Background="#F4F6FA">
+  <StackPanel Margin="20,16,20,18" MaxWidth="1100">
+   <DockPanel>
+    <TextBlock Text="费用明细" FontSize="21" FontWeight="Bold" VerticalAlignment="Center"/>
+    <Button x:Name="SessionAction" DockPanel.Dock="Right" Content="开始新场次" Click="SessionClick" Margin="10,0,0,0"
+     ToolTipService.ShowOnDisabled="True"/>
+    <ComboBox x:Name="Sessions" HorizontalAlignment="Right" Width="263" AutomationProperties.Name="查看场次"
+     SelectionChanged="SelectSession">
+     <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}"/></DataTemplate></ComboBox.ItemTemplate>
+    </ComboBox>
+   </DockPanel>
+   <TextBlock x:Name="SaveWarning" Style="{StaticResource Error}" AutomationProperties.LiveSetting="Polite"/>
+   <Border x:Name="ConfirmPanel" Style="{StaticResource Card}" Visibility="Collapsed" Margin="0,12,0,0" Padding="16,12">
+    <StackPanel>
+     <DockPanel>
+      <Button DockPanel.Dock="Right" Content="确认开始" Style="{StaticResource Primary}" Click="ConfirmSession" Margin="8,0,0,0"/>
+      <Button x:Name="CancelSession" DockPanel.Dock="Right" Content="取消" Click="CancelClick" Margin="12,0,0,0"/>
+      <TextBlock x:Name="ConfirmText" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="13"/>
+     </DockPanel>
+     <TextBlock x:Name="SessionError" Style="{StaticResource Error}" AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel>
+   </Border>
+
+   <Border Style="{StaticResource Card}" Margin="0,14,0,12">
+    <StackPanel>
+     <DockPanel Margin="0,0,0,13">
+      <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0">
+       <TextBlock x:Name="Period" Style="{StaticResource Small}" TextAlignment="Right"/>
+       <TextBlock x:Name="Uncertain" Style="{StaticResource Small}" Margin="0,7,0,0" TextAlignment="Right"/>
+      </StackPanel>
+      <StackPanel>
+       <TextBlock Text="本场预估费用" Style="{StaticResource Small}" FontSize="13"/>
+       <TextBlock x:Name="Amount" Foreground="{StaticResource Blue}" FontSize="29" FontFamily="Segoe UI" FontWeight="SemiBold"
+        TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+      </StackPanel>
+     </DockPanel>
+     <ItemsControl x:Name="Rows" ItemTemplate="{StaticResource UsageRow}" AutomationProperties.Name="各类播报用量和费用"/>
+    </StackPanel>
+   </Border>
+
+   <Border Style="{StaticResource Card}">
+    <StackPanel>
+     <DockPanel x:Name="PriceSummary">
+      <Button x:Name="EditButton" Content="修改单价" Click="EditClick" DockPanel.Dock="Right"/>
+      <TextBlock x:Name="PriceLabel" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      <TextBlock x:Name="PriceValue" VerticalAlignment="Center" Margin="14,0,12,0" TextWrapping="Wrap"/>
+     </DockPanel>
+     <DockPanel x:Name="EditPanel" Visibility="Collapsed">
+      <Button Content="应用单价" Click="ApplyClick" Style="{StaticResource Primary}" DockPanel.Dock="Right" Margin="8,0,0,0"/>
+      <Button Content="取消" Click="CancelClick" DockPanel.Dock="Right" Margin="8,0,0,0"/>
+      <TextBlock Text="云端单价" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      <Border Background="#FBFCFE" BorderBrush="#759DF5" BorderThickness="1" CornerRadius="6" Padding="9,0"
+       Width="142" Height="34" Margin="14,0,8,0">
+       <TextBox x:Name="PriceInput" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0"
+        AutomationProperties.Name="每万计费字符的单价，单位元" KeyDown="PriceKeyDown" MaxLength="32"/>
+      </Border>
+      <TextBlock Text="元 / 万字符" Style="{StaticResource Small}" FontSize="13"/>
+     </DockPanel>
+     <TextBlock x:Name="PriceError" Style="{StaticResource Error}" AutomationProperties.LiveSetting="Polite"/>
+     <TextBlock x:Name="PriceHint" Margin="0,6,0,0" Style="{StaticResource Small}"/>
+     <Border Height="1" Background="#E8EDF4" Margin="0,12"/>
+     <TextBlock Style="{StaticResource Small}" LineHeight="21"
+      Text="播报数和字数只统计完整播完的内容，字数包含昵称和补词。本机语音免费。&#10;云端合成成功即计费，未播完也计费。每个汉字计 2 个字符，其他字符各计 1 个。&#10;费用为估算值，实际收费以服务商账单为准。"/>
+    </StackPanel>
+   </Border>
+  </StackPanel>
+ </ScrollViewer>
+ </DockPanel>
+</Window>

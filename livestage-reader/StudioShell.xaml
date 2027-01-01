@@ -1,0 +1,211 @@
+<UserControl x:Class="LiveReader.StudioShell" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:LiveReader"
+ Background="#F4F6FA" FontSize="14" FontFamily="MiSans VF, MiSans, Microsoft YaHei UI" Foreground="#182238">
+ <UserControl.Resources>
+  <Style x:Key="Nav" TargetType="RadioButton">
+   <Setter Property="Foreground" Value="#516078"/><Setter Property="Height" Value="43"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Margin" Value="0,2"/><Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="RadioButton">
+     <Border x:Name="B" CornerRadius="8" Background="Transparent" Padding="13,0">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+       <TextBlock Text="{TemplateBinding Tag}" FontSize="17" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Margin="0,0,12,0" VerticalAlignment="Center"/>
+       <ContentPresenter VerticalAlignment="Center"/>
+      </StackPanel>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#F3F5F9"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="#EAF1FF"/><Setter Property="Foreground" Value="#1D5BD6"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Metric" TargetType="TextBlock">
+   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="21"/><Setter Property="Margin" Value="0,3,0,0"/>
+  </Style>
+  <Style x:Key="Hint" TargetType="TextBlock">
+   <Setter Property="Foreground" Value="#63728B"/><Setter Property="FontSize" Value="13"/><Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style x:Key="Pad" TargetType="Border">
+   <Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#DFE5EE"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="12"/><Setter Property="Padding" Value="19,17"/>
+  </Style>
+ </UserControl.Resources>
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="176"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Border Background="White" BorderThickness="0,0,1,0" BorderBrush="#DFE5EE" Padding="12,21,12,17">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Top" Margin="7,0,0,30" Orientation="Horizontal">
+     <Viewbox Width="32" Height="32" Margin="0,0,9,0"><Canvas Width="64" Height="64">
+      <Path Fill="#2764E7" Data="M15,2 H49 Q62,2 62,15 V43 Q62,56 49,56 H28 L16,63 V56 Q2,56 2,43 V15 Q2,2 15,2 Z"/>
+      <Path Data="M14,25 V33 M23,18 V40 M32,13 V45 M41,20 V38 M50,25 V33" Stroke="White" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+     </Canvas></Viewbox>
+     <TextBlock Text="Livestage" FontFamily="Segoe UI" FontWeight="SemiBold" FontSize="21" VerticalAlignment="Center"/>
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom" Margin="7,0,0,0">
+     <CheckBox x:Name="Pin" Content="窗口置顶" Margin="0,0,0,13"/>
+     <CheckBox x:Name="Follow" Content="跟随 OBS 显示" ToolTip="取消后下次启动时隐藏窗口，仍可从 OBS 面板打开。"/>
+     <Separator Margin="0,18,6,13" Background="#EBEFF5"/>
+     <TextBlock Text="直播助手    0.5.0" Style="{DynamicResource Small}"/>
+    </StackPanel>
+    <StackPanel>
+     <TextBlock Text="工作台" Margin="13,0,0,6" Style="{DynamicResource Small}"/>
+     <RadioButton Style="{StaticResource Nav}" x:Name="HomeNav" Tag="&#xE80F;" Content="直播概览" Checked="ChangePage"/>
+     <RadioButton Style="{StaticResource Nav}" x:Name="VoiceNav" Tag="&#xE767;" Content="弹幕播报" Checked="ChangePage"/>
+     <RadioButton Style="{StaticResource Nav}" x:Name="TemplatesNav" Tag="&#xE8F1;" Content="HTML 模板" Checked="ChangePage"/>
+     <RadioButton Style="{StaticResource Nav}" x:Name="InputsNav" Tag="&#xE968;" Content="数据接入" Checked="ChangePage"/>
+     <Separator Margin="9,16" Background="#EBEFF5"/>
+     <Button x:Name="Billing" Content="费用明细" Margin="7,0" ToolTip="查看本场及历史用量"/>
+    </StackPanel>
+   </DockPanel>
+  </Border>
+  <Grid Grid.Column="1" Margin="23,20,23,18">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <DockPanel Margin="0,0,0,18">
+    <Button DockPanel.Dock="Right" x:Name="Add" Content="＋  导入模板" Click="Import" Margin="14,0,0,0"/>
+    <Border DockPanel.Dock="Right" VerticalAlignment="Center" CornerRadius="12" Background="#E3F5EF" Padding="11,5">
+     <StackPanel Orientation="Horizontal">
+      <Ellipse x:Name="Light" Fill="#1CA675" Width="7" Height="7" Margin="0,0,7,0"/>
+      <TextBlock x:Name="ObsState" Text="等待 OBS" FontSize="12" Foreground="#176D55"/>
+     </StackPanel>
+    </Border>
+    <TextBlock x:Name="TitleText" FontSize="23" FontWeight="Bold" VerticalAlignment="Center"/>
+   </DockPanel>
+   <ScrollViewer Style="{DynamicResource PanelScroll}" x:Name="Home" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel>
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="1.52*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Border Style="{StaticResource Pad}">
+       <StackPanel>
+        <DockPanel>
+         <Button Content="声音与规则" Click="VoicePage" DockPanel.Dock="Right" FontSize="13" Height="30"/>
+         <TextBlock Text="弹幕播报" Style="{DynamicResource Heading}"/>
+         <TextBlock x:Name="ReaderState" Margin="12,0" Style="{DynamicResource Small}"/>
+        </DockPanel>
+        <Border Margin="0,14" Padding="14,12" Background="#F1F6FF" CornerRadius="9">
+         <DockPanel>
+          <Button x:Name="UseMelo" Content="切换到 Melo" DockPanel.Dock="Right" FontSize="13" Margin="7,0,0,0"/>
+          <StackPanel>
+           <TextBlock x:Name="Engine" FontWeight="SemiBold" FontSize="16" Foreground="#214B99" TextTrimming="CharacterEllipsis"/>
+           <TextBlock x:Name="ReaderNote" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+          </StackPanel>
+         </DockPanel>
+        </Border>
+        <StackPanel Orientation="Horizontal">
+         <Button x:Name="Speak" Style="{DynamicResource Primary}" Width="115"/>
+         <Button x:Name="TryVoice" Margin="8,0" Width="89" ToolTip="试听会发声，在线声音按字计费。"/>
+         <Button x:Name="SkipOne" Content="跳过当前"/>
+        </StackPanel>
+        <Separator Margin="0,16,0,14" Background="#ECF0F5"/>
+        <DockPanel>
+         <Button x:Name="Details" DockPanel.Dock="Right" Content="明细" Height="30" FontSize="13"/>
+         <UniformGrid Columns="3">
+          <StackPanel><TextBlock Style="{StaticResource Hint}" Text="已播弹幕"/><TextBlock x:Name="ChatCount" Style="{StaticResource Metric}"/></StackPanel>
+          <StackPanel><TextBlock Style="{StaticResource Hint}" Text="朗读字数"/><TextBlock x:Name="Spoken" Style="{StaticResource Metric}"/></StackPanel>
+          <StackPanel><TextBlock Style="{StaticResource Hint}" Text="预估费用"/><TextBlock x:Name="Cost" Style="{StaticResource Metric}" Foreground="#2364DF"/></StackPanel>
+         </UniformGrid>
+        </DockPanel>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Pad}" Grid.Column="2">
+       <StackPanel>
+        <DockPanel Height="30">
+         <Button DockPanel.Dock="Right" Content="打开目录" FontSize="13" Height="30" Click="Act" Tag="journal.open"/>
+         <TextBlock Text="弹幕记录" Style="{DynamicResource Heading}"/>
+        </DockPanel>
+        <TextBlock x:Name="JournalCount" Style="{StaticResource Metric}" Margin="0,17,0,5"/>
+        <TextBlock x:Name="JournalNote" Style="{StaticResource Hint}"/>
+        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+         <Button x:Name="Record" Tag="journal.set" Click="Act" MinWidth="104"/>
+         <Button x:Name="Mark" Tag="journal.mark" Click="Act" Content="打点" Margin="9,0,0,0" ToolTip="为当前录制位置添加剪辑标记"/>
+        </StackPanel>
+        <Separator Margin="0,16,0,14" Background="#ECF0F5"/>
+        <CheckBox x:Name="Auto" Click="Act" Tag="auto" Content="随 OBS 录制自动记录" ToolTip="将互动原文、昵称和时间写入本地文件。"/>
+       </StackPanel>
+      </Border>
+     </Grid>
+     <Border Style="{StaticResource Pad}" Margin="0,14,0,0">
+      <DockPanel>
+       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="TestChat" Click="Act" Tag="danmaku" Width="112"/>
+        <Button x:Name="TestSub" Click="Act" Tag="caption" Width="112" Margin="10,0,0,0"/>
+       </StackPanel>
+       <StackPanel Margin="0,0,18,0">
+        <TextBlock Text="画面测试" Style="{DynamicResource Heading}"/>
+        <TextBlock x:Name="TestHint" Margin="0,5,0,0" Style="{StaticResource Hint}"/>
+       </StackPanel>
+      </DockPanel>
+     </Border>
+     <Border Style="{StaticResource Pad}" Margin="0,14,0,0">
+      <StackPanel>
+       <DockPanel>
+        <Button DockPanel.Dock="Right" Content="管理接入" Click="OpenInputs" FontSize="13" Height="30"/>
+        <TextBlock Text="直播间" Style="{DynamicResource Heading}"/>
+        <TextBlock x:Name="RoomsInfo" Style="{DynamicResource Small}" Margin="10,0"/>
+       </DockPanel>
+       <ItemsControl x:Name="Rooms" Margin="0,8,0,0">
+        <ItemsControl.ItemTemplate><DataTemplate>
+         <Border BorderBrush="#EDF0F5" BorderThickness="0,1,0,0" Padding="0,11">
+          <Grid>
+           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="120"/><ColumnDefinition Width="95"/></Grid.ColumnDefinitions>
+           <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+           <TextBlock Grid.Column="1" Text="{Binding Uses}" Style="{StaticResource Hint}"/>
+           <TextBlock Grid.Column="2" Text="{Binding Status}" Foreground="{Binding Tint}" HorizontalAlignment="Right"/>
+          </Grid>
+         </Border>
+        </DataTemplate></ItemsControl.ItemTemplate>
+       </ItemsControl>
+       <TextBlock x:Name="NoRooms" Text="在「数据接入」添加弹幕姬链接，再到 OBS 的 Livestage 模板源勾选直播间。" Style="{StaticResource Hint}" Margin="0,6,0,5"/>
+      </StackPanel>
+     </Border>
+    </StackPanel>
+   </ScrollViewer>
+   <ContentControl x:Name="ReaderSlot" Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+   <Grid x:Name="Library" Grid.Row="1">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <TextBlock Text="导出本地 ZIP 给 Agent 改版，分享前请核对源码和素材。改好后导入含 index.html 的文件夹，在 OBS 的「Livestage 模板」来源中选用。" Style="{StaticResource Hint}" Margin="0,0,0,15"/>
+    <ScrollViewer Style="{DynamicResource PanelScroll}" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+     <ItemsControl x:Name="Templates">
+      <ItemsControl.ItemTemplate><DataTemplate>
+       <Border Style="{StaticResource Pad}" Margin="0,0,0,9">
+        <DockPanel>
+         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button Content="导出给 Agent" Click="ExportTemplate" IsEnabled="{Binding Exportable}" Foreground="{DynamicResource Blue}"
+                  ToolTip="保存可编辑的副本、离线预览和提示词。仅在本地生成 ZIP。"/>
+          <Border Width="1" Height="18" Margin="9,0" Background="#E5E5E5" IsHitTestVisible="False" Visibility="{Binding Action}"/>
+          <Button Content="移除" Click="ConfirmRemoval" Tag="{Binding Id}" IsEnabled="{Binding Removable}" Visibility="{Binding Action}" ToolTip="仅移除登记，保留原文件"/>
+         </StackPanel>
+         <TextBlock Text="{Binding Status}" DockPanel.Dock="Right" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="14,0"/>
+         <StackPanel>
+          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Style="{StaticResource Hint}" TextWrapping="NoWrap" Margin="0,4,0,0" ToolTip="{Binding Detail}"/>
+         </StackPanel>
+        </DockPanel>
+       </Border>
+      </DataTemplate></ItemsControl.ItemTemplate>
+     </ItemsControl>
+    </ScrollViewer>
+    <Border x:Name="ExportResult" Visibility="Collapsed" Grid.Row="2" Style="{StaticResource Pad}">
+     <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+       <Button Content="打开目录" Click="ShowExport"/>
+       <Button x:Name="CopyPrompt" Content="复制提示词" Click="CopyExportPrompt" Margin="9,0,0,0" Width="105" Style="{DynamicResource Primary}"/>
+       <Border Width="1" Height="18" Margin="9,0" Background="#E5E5E5" IsHitTestVisible="False"/>
+       <Button Content="关闭" Click="DismissExport"/>
+      </StackPanel>
+      <StackPanel>
+       <TextBlock x:Name="ExportTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+       <TextBlock x:Name="ExportName" TextTrimming="CharacterEllipsis" Style="{StaticResource Hint}" TextWrapping="NoWrap" Margin="0,4,0,0"/>
+      </StackPanel>
+     </DockPanel>
+    </Border>
+    <Border x:Name="Removal" Visibility="Collapsed" Grid.Row="2" Style="{StaticResource Pad}">
+     <DockPanel>
+      <Button DockPanel.Dock="Right" Content="确认移除" Tag="templates.remove" Click="Act" Foreground="#B63343"/>
+      <Button DockPanel.Dock="Right" Content="取消" Margin="10,0" Click="CancelRemoval"/>
+      <TextBlock x:Name="RemoveLabel" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+     </DockPanel>
+    </Border>
+   </Grid>
+   <local:InputsPage x:Name="Inputs" Grid.Row="1"/>
+   <TextBlock x:Name="Feedback" Grid.Row="2" Style="{DynamicResource Small}" Margin="1,12,0,0" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
+  </Grid>
+ </Grid>
+</UserControl>
